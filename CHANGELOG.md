@@ -4,6 +4,32 @@ All notable TN releases. The newest section is shown to users inside the
 app ("What's new" dialog) — keep entries user-facing and concise.
 Everything published here goes to GitHub in English only.
 
+## [1.32.0] - 2026-12-16
+
+### New
+
+- **Business chat:** a new chat type for people who sell or repair things. Record sales, orders and expenses as cards, with items, client, payment, debt and photos
+- **Quick entry:** type "case 2 x 500 John" or "-3200 displays" and the form opens already filled in; you can also dictate it or start from a photo of a receipt
+- **Orders:** numbers, statuses, prepayment, warranty, call the client, a reminder when a finished order was not picked up. Closed orders move to an archive with search and filters, and can be reopened
+- **Client receipt** as a picture or PDF (not a fiscal document)
+- **Report:** income, expenses and profit for a day, week, month or any period, who owes you, and export to CSV for Excel and Google Sheets
+- **Settings → Business notes:** currency (by app language, or ₽ ₴ € $), payment methods, expense categories, order statuses, receipt header and more; every business chat can also be set up on its own
+- Photo, video and file captions can be edited
+- A task can be sent without a date
+- Attachments can be saved to Downloads from the selection menu
+
+### Fixes
+
+- **Photos keep their proportions:** large pictures were squeezed into a square
+- **Damaged notes no longer hide the rest:** if one record cannot be read, the others still load and a copy of the original data is kept
+- **Restoring a backup can be undone:** your current notes are saved first
+- **Restoring from Nextcloud works again**
+- **Large backups** with many photos and videos no longer run out of memory
+- **Locked chats stay private everywhere:** their text no longer shows in search, tags, agenda, calendar, notifications and home-screen widgets
+- **Android 9 and older:** backups and attachments are saved to the public Downloads folder (the app asks for permission once)
+- RSS feeds in older text encodings are readable
+- Text and icons are easier to read in both themes
+
 ## [1.31.0] - 2026-11-16
 
 ### Fixes

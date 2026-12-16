@@ -23,7 +23,8 @@ Creating a chat picks its name, type, icon and color. Types:
 - **Notes** — plain notes: text, photos, voice, files;
 - **Tasks** — tasks with checkboxes, deadlines and repeats;
 - **RSS channel** — read-only feed, new posts arrive as messages;
-- **Kanban** — board with columns (in beta for now, see below).
+- **Kanban** — board with columns (in beta for now, see below);
+- **Business** — sales, orders and expenses for a small shop or workshop (see below).
 
 <img src="doc/screen/03_new_chat.png" width="270" alt="Creating a chat">
 
@@ -76,6 +77,16 @@ A new chat type for running work in columns. Three by default — Idea / In prog
 - tap send = a quick text card in the current column; long-press send opens a checklist editor with optional deadline, repeat and priority;
 - moving a todo card into the last column checks every item (alarms stop); moving it back out unchecks them; Undo restores the exact checkmarks and deadline;
 - kanban tasks show up in the agenda; forwarding into kanban lands the card in the first column.
+
+## Business chat
+
+For people who sell or repair things and want to note what came, what went out and who owes money.
+
+- three buttons: **Sale**, **Order**, **Expense**; typing `case 2 x 500 John` opens the form already filled in;
+- an order has a number, statuses, prepayment, warranty and a pick-up reminder; closed orders move to a searchable archive;
+- a client receipt as a picture or PDF (not a fiscal document);
+- a report for a day, week, month or any period, debts, CSV export;
+- currency, payment methods, categories, statuses and the receipt header are set in Settings → Business notes, and separately in each chat.
 
 ## Widgets
 
