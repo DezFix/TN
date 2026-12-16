@@ -160,10 +160,38 @@ void main() {
         DateTime(2027).millisecondsSinceEpoch);
     expect([dec.income, dec.expense, dec.closed], [90000, 30000, 0]);
     list.first.biz!
-      ..lines.add(BizLine(name: 'Работа', price: 5000, work: true))
+      ..costs.add(BizLine(name: 'Плёнка', price: 5000, ts: nov))
+      ..costs.add(BizLine(name: 'Клей', price: 1000))
+      ..costs.add(BizLine(name: 'Дисплей', price: 20000, ts: ms))
       ..closedAt = ms;
     final s = bizStats(list, 'RUB', ms, ms + 1);
-    expect([s.closed, s.work, s.parts], [1, 5000, 140000]);
+    expect([s.closed, s.income, s.parts, s.earned], [1, 90000, 20000, 40000],
+        reason: 'parts count on the day they were bought');
+  });
+
+  test('parts of 1.32.1 become expenses, the debt stays', () {
+    final j = order(pays: [BizPay(amount: 50000, method: '', ts: 1)]).toJson()
+      ..['lines'] = [
+        {'name': 'Дисплей', 'qty': 1, 'price': 140000},
+        {'name': 'Работа', 'qty': 1, 'price': 60000, 'work': true},
+      ];
+    final r = BizRecord.fromJson(j);
+    expect([r.total, r.debt, r.spent, r.earned],
+        [200000, 150000, 140000, 60000]);
+    final again = BizRecord.fromJson(
+        jsonDecode(jsonEncode(r.toJson())) as Map<String, dynamic>);
+    expect(again.toJson(), r.toJson());
+  });
+
+  testWidgets('the receipt never shows what parts cost', (t) async {
+    final m = model([
+      rec(order()..costs = [BizLine(name: 'Секретная деталь', price: 77700)]),
+    ]);
+    await t.pumpWidget(MaterialApp(
+        home: BizReceiptScreen(
+            model: m, chat: m.state.chats.first, entry: m.state.entries.first)));
+    expect(find.textContaining('Секретная'), findsNothing);
+    expect(find.textContaining('777'), findsNothing);
   });
 
   test('csv is safe to open in a spreadsheet', () {
@@ -258,7 +286,7 @@ void main() {
       expect(find.byType(BizOrderSheet), findsOneWidget);
       await t.enterText(field(m, 'biz_part'), 'Клавиатура');
       await t.enterText(field(m, 'biz_price'), '1400');
-      await t.enterText(field(m, 'biz_work_price'), '600');
+      await t.enterText(field(m, 'biz_client_price'), '2000');
       await t.ensureVisible(find.text(m.tr('tomorrow')));
       await t.tap(find.text(m.tr('tomorrow')));
       await t.pump();
@@ -267,7 +295,7 @@ void main() {
       final e = m.state.entries.single;
       final r = e.biz!;
       expect([r.kind, r.number, r.title], [bizOrder, 1, 'Работа с ноутбуком']);
-      expect([r.total, r.workSum, r.debt], [200000, 60000, 200000]);
+      expect([r.total, r.spent, r.earned, r.debt], [200000, 140000, 60000, 200000]);
       expect(DateTime.fromMillisecondsSinceEpoch(e.dueAt!).hour, 18);
       expect(find.byType(BizOrderSheet), findsNothing);
 
@@ -316,8 +344,8 @@ void main() {
       await t.tap(find.text(m.tr('save')));
       await t.pumpAndSettle();
       final now = m.state.entries.single.biz!;
-      expect([now.title, now.total, now.workSum, now.paid, now.number],
-          ['Новое', 73000, 70000, 50000, 1]);
+      expect([now.title, now.total, now.lines.length, now.paid, now.number],
+          ['Новое', 73000, 2, 50000, 1]);
     });
 
     testWidgets('sales and expenses from 1.32 stay readable', (t) async {
@@ -345,7 +373,7 @@ void main() {
       await t.pump();
       await t.tap(find.byIcon(Icons.send));
       await t.pumpAndSettle();
-      await t.enterText(field(m, 'biz_work_price'), '500');
+      await t.enterText(field(m, 'biz_client_price'), '500');
       await t.pump();
       // Back button and a tap outside go the same way.
       await t.tapAt(const Offset(180, 8));

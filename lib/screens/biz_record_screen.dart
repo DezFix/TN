@@ -250,6 +250,7 @@ class _BizRecordScreenState extends State<BizRecordScreen> {
                 ),
             ]),
           _money(r),
+          if (r.isOrder) _costs(e, chat),
           if (open) _reminder(e),
           if (r.isOrder && r.steps.isNotEmpty)
             BizCard(p: p, children: [
@@ -447,6 +448,30 @@ class _BizRecordScreenState extends State<BizRecordScreen> {
       if (r.debt > 0)
         BizRow(tr('biz_left_label'), money(r.debt),
             p: p, bold: true, color: p.moneyDue),
+    ]);
+  }
+
+  /// Own spending on the order; never part of the receipt.
+  Widget _costs(Entry e, Chat chat) {
+    final p = _m.p;
+    final r = e.biz!;
+    String money(int v) => fmtMoney(v, r.currency);
+    return BizCard(p: p, children: [
+      BizLabel(_tr('biz_costs'), p: p),
+      for (final l in r.costs) BizRow(l.name, money(-l.sum), p: p),
+      if (!r.isClosed)
+        TextButton.icon(
+          style: TextButton.styleFrom(
+              padding: EdgeInsets.zero, alignment: Alignment.centerLeft),
+          onPressed: () => _edit(e, chat),
+          icon: Icon(Icons.add, size: 19, color: p.link),
+          label: Text(_tr('biz_add_part'), style: TextStyle(color: p.link)),
+        ),
+      if (r.total > 0 || r.spent > 0) ...[
+        Divider(height: 17, color: p.divider),
+        BizRow(_tr('biz_earned'), money(r.earned),
+            p: p, bold: true, color: r.earned < 0 ? p.moneyOut : p.moneyIn),
+      ],
     ]);
   }
 

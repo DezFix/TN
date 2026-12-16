@@ -69,14 +69,21 @@ String fmtQty(double q) {
 
 class BizLine {
   BizLine(
-      {required this.name, this.qty = 1, this.price = 0, this.work = false});
+      {required this.name,
+      this.qty = 1,
+      this.price = 0,
+      this.work = false,
+      this.ts});
 
   String name;
   double qty;
   int price;
 
-  /// Own work, as opposed to parts bought for the order.
+  /// The price agreed with the client, as entered in the order form.
   bool work;
+
+  /// Parts only: when the money was spent.
+  int? ts;
 
   int get sum => (qty * price).round();
 
@@ -85,10 +92,17 @@ class BizLine {
         qty: (j['qty'] as num?)?.toDouble() ?? 1,
         price: (j['price'] as num?)?.toInt() ?? 0,
         work: j['work'] as bool? ?? false,
+        ts: (j['ts'] as num?)?.toInt(),
       );
 
   Map<String, dynamic> toJson() =>
-      {'name': name, 'qty': qty, 'price': price, if (work) 'work': true};
+      {
+        'name': name,
+        'qty': qty,
+        'price': price,
+        if (work) 'work': true,
+        if (ts != null) 'ts': ts,
+      };
 }
 
 /// Money received; negative when it was returned to the client.
@@ -146,6 +160,7 @@ class BizRecord {
     this.phone = '',
     this.category = '',
     List<BizLine>? lines,
+    List<BizLine>? costs,
     List<BizPay>? pays,
     List<BizStep>? steps,
     List<String>? photos,
@@ -154,6 +169,7 @@ class BizRecord {
     this.cancelled = false,
     this.warrantyDays = 0,
   })  : lines = lines ?? [],
+        costs = costs ?? [],
         pays = pays ?? [],
         steps = steps ?? [],
         photos = photos ?? [];
@@ -166,7 +182,13 @@ class BizRecord {
   String client;
   String phone;
   String category; // expenses only
+
+  /// What the client pays for.
   List<BizLine> lines;
+
+  /// Parts bought with own money. The client never sees them: they do not
+  /// change the price and are not in the receipt.
+  List<BizLine> costs;
   List<BizPay> pays;
   List<BizStep> steps;
   List<String> photos;
@@ -180,7 +202,11 @@ class BizRecord {
   bool get isClosed => closedAt != null;
 
   int get total => lines.fold(0, (s, l) => s + l.sum);
-  int get workSum => lines.fold(0, (s, l) => s + (l.work ? l.sum : 0));
+  int get spent => costs.fold(0, (s, l) => s + l.sum);
+
+  /// What is left after the parts; a cancelled order brings only what was
+  /// actually paid.
+  int get earned => (cancelled ? paid : total) - spent;
   int get paid => pays.fold(0, (s, p) => s + p.amount);
 
   /// What the client still has to pay.
@@ -190,7 +216,20 @@ class BizRecord {
     return d > 0 ? d : 0;
   }
 
-  factory BizRecord.fromJson(Map<String, dynamic> j) => BizRecord(
+  factory BizRecord.fromJson(Map<String, dynamic> j) {
+    final r = BizRecord._read(j);
+    // 1.32.1 added parts to the price of work. The sum the client owes stays
+    // the same, the parts become expenses.
+    final priced = r.lines.where((l) => l.work).toList();
+    if (r.isOrder && priced.isNotEmpty && priced.length < r.lines.length) {
+      final total = r.total;
+      r.costs.addAll(r.lines.where((l) => !l.work));
+      r.lines = [BizLine(name: priced.first.name, price: total, work: true)];
+    }
+    return r;
+  }
+
+  static BizRecord _read(Map<String, dynamic> j) => BizRecord(
         kind: j['kind'] as String? ?? bizSale,
         currency: j['currency'] as String? ?? 'RUB',
         number: (j['number'] as num?)?.toInt(),
@@ -200,6 +239,7 @@ class BizRecord {
         phone: j['phone'] as String? ?? '',
         category: j['category'] as String? ?? '',
         lines: _list(j['lines'], BizLine.fromJson),
+        costs: _list(j['costs'], BizLine.fromJson),
         pays: _list(j['pays'], BizPay.fromJson),
         steps: _list(j['steps'], BizStep.fromJson),
         photos: _strings(j['photos']),
@@ -219,6 +259,7 @@ class BizRecord {
         if (phone.isNotEmpty) 'phone': phone,
         if (category.isNotEmpty) 'category': category,
         'lines': lines.map((l) => l.toJson()).toList(),
+        if (costs.isNotEmpty) 'costs': costs.map((l) => l.toJson()).toList(),
         if (pays.isNotEmpty) 'pays': pays.map((p) => p.toJson()).toList(),
         if (steps.isNotEmpty) 'steps': steps.map((s) => s.toJson()).toList(),
         if (photos.isNotEmpty) 'photos': photos,
@@ -419,6 +460,7 @@ String bizText(BizRecord r, Tr tr) {
   ].where((s) => s.isNotEmpty).join(' · ');
   final rest = [
     if (r.title.isNotEmpty) ...r.lines.map((l) => l.name),
+    ...r.costs.map((l) => l.name),
     r.details,
     r.phone,
     r.category,
@@ -430,16 +472,16 @@ String bizText(BizRecord r, Tr tr) {
 
 class BizStats {
   int income = 0;
-  int expense = 0;
+  int expense = 0; // expense records of 1.32.0
+  int parts = 0; // parts bought for orders
+  int closed = 0; // orders handed over
 
-  /// Orders handed over: own work and parts.
-  int closed = 0;
-  int work = 0;
-  int parts = 0;
+  int get spent => expense + parts;
+  int get earned => income - spent;
 }
 
 /// Money that actually moved in [from, to): payments count on the day they
-/// were received, so an order paid later lands in the right month.
+/// were received and parts on the day they were bought.
 BizStats bizStats(Iterable<Entry> entries, String currency, int from, int to) {
   final s = BizStats();
   bool inside(int ts) => ts >= from && ts < to;
@@ -457,8 +499,9 @@ BizStats bizStats(Iterable<Entry> entries, String currency, int from, int to) {
     }
     if (r.isOrder && r.isClosed && !r.cancelled && inside(r.closedAt!)) {
       s.closed++;
-      s.work += r.workSum;
-      s.parts += r.total - r.workSum;
+    }
+    for (final l in r.costs) {
+      if (inside(l.ts ?? e.ts)) s.parts += l.sum;
     }
   }
   return s;
@@ -490,11 +533,11 @@ String bizCsv(Iterable<Entry> entries, Tr tr) {
       tr('biz_what'),
       tr('biz_client'),
       tr('biz_phone'),
-      tr('biz_parts'),
-      tr('biz_work'),
       tr('biz_total'),
       tr('biz_paid'),
       tr('biz_debt'),
+      tr('biz_parts'),
+      tr('biz_earned'),
       tr('biz_currency'),
     ],
   ];
@@ -509,11 +552,11 @@ String bizCsv(Iterable<Entry> entries, Tr tr) {
       bizTitle(r),
       r.client,
       r.phone,
-      r.isOrder ? plainMoney(r.total - r.workSum) : '',
-      r.isOrder ? plainMoney(r.workSum) : '',
       plainMoney(r.isExpense ? -r.total : r.total),
       r.isExpense ? '' : plainMoney(r.paid),
       r.isExpense ? '' : plainMoney(r.debt),
+      r.isOrder ? plainMoney(r.spent) : '',
+      r.isOrder ? plainMoney(r.earned) : '',
       r.currency,
     ]);
   }

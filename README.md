@@ -82,10 +82,10 @@ A new chat type for running work in columns. Three by default — Idea / In prog
 
 For people who repair things or work to order.
 
-- type what has to be done and tap send, or dictate it: the speech is recognised on the device. A form opens, like in a tasks chat: parts with prices, price of work, deadline, client;
+- type what has to be done and tap send, or dictate it: the speech is recognised on the device. A form opens, like in a tasks chat: full price for the client, parts you bought, deadline, client; the app shows your earnings;
 - an order has a number, statuses, prepayment, warranty and a reminder; closed orders move to a searchable archive;
 - a client receipt as a picture or PDF (not a fiscal document);
-- a report for a day, week, month or any period: money received, how much was work and how much parts, debts, CSV export;
+- a report for a day, week, month or any period: money received, money spent on parts, earnings, debts, CSV export;
 - currency, payment methods, statuses and the receipt header are set in Settings → Business notes, and separately in each chat.
 
 ## Widgets

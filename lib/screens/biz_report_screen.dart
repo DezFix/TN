@@ -202,30 +202,29 @@ class _BizReportScreenState extends State<BizReportScreen> {
                 ),
             ],
           ),
-          Text(tr('biz_received'),
+          Text(tr('biz_earned'),
               style: TextStyle(fontSize: 14, color: p.textSoft)),
           FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
-            child: Text(money(st.income),
+            child: Text(money(st.earned),
                 style: TextStyle(
                     fontSize: 36,
                     fontWeight: FontWeight.w700,
-                    color: p.text)),
+                    color: st.earned < 0 ? p.moneyOut : p.text)),
           ),
-          // Only people who recorded expenses in 1.32 have any.
+          const SizedBox(height: 12),
+          Row(children: [
+            stat('biz_received', st.income, p.moneyIn),
+            const SizedBox(width: 20),
+            stat('biz_spent_parts', st.parts, p.moneyOut),
+          ]),
+          const SizedBox(height: 14),
+          // Only people who recorded expenses in 1.32.0 have any.
           if (st.expense > 0)
             BizRow(tr('biz_expenses'), money(-st.expense), p: p),
-          const SizedBox(height: 18),
           Text(tr('biz_closed_n', ['${st.closed}']),
-              style: TextStyle(
-                  fontSize: 16, fontWeight: FontWeight.w600, color: p.text)),
-          const SizedBox(height: 8),
-          Row(children: [
-            stat('biz_for_work', st.work, p.moneyIn),
-            const SizedBox(width: 20),
-            stat('biz_for_parts', st.parts, p.text),
-          ]),
+              style: TextStyle(fontSize: 14, color: p.textSoft)),
           if (debts.isNotEmpty) ...[
             const SizedBox(height: 22),
             Text(

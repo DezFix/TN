@@ -58,11 +58,13 @@ class BizOrderSheet extends StatefulWidget {
 }
 
 class _PartCtrl {
-  _PartCtrl([String name = '', int price = 0])
+  _PartCtrl([String name = '', int price = 0, this.ts])
       : name = TextEditingController(text: name),
         price =
             TextEditingController(text: price == 0 ? '' : plainMoney(price));
 
+  /// When it was bought; null for a part added just now.
+  final int? ts;
   final TextEditingController name;
   final TextEditingController price;
 
@@ -79,7 +81,7 @@ class _BizOrderSheetState extends State<BizOrderSheet> {
   late final String _currency =
       widget.entry?.biz?.currency ?? _set.currency ?? 'RUB';
   late final _title = TextEditingController(text: widget.title);
-  final _work = TextEditingController();
+  final _price = TextEditingController();
   final _client = TextEditingController();
   final _phone = TextEditingController();
   final _prepay = TextEditingController();
@@ -107,13 +109,12 @@ class _BizOrderSheetState extends State<BizOrderSheet> {
       _phone.text = r.phone;
       _details.text = r.details;
       _photos.addAll(r.photos);
-      for (final l in r.lines) {
-        if (l.work && _work.text.isEmpty) {
-          _work.text = plainMoney(l.sum);
-        } else {
-          _parts.add(_PartCtrl(
-              l.qty == 1 ? l.name : '${l.name} × ${fmtQty(l.qty)}', l.sum));
-        }
+      if (r.total > 0) _price.text = plainMoney(r.total);
+      for (final l in r.costs) {
+        _parts.add(_PartCtrl(
+            l.qty == 1 ? l.name : '${l.name} × ${fmtQty(l.qty)}',
+            l.sum,
+            l.ts ?? widget.entry!.ts));
       }
       final due = widget.entry!.dueAt;
       if (due != null) _due = DateTime.fromMillisecondsSinceEpoch(due);
@@ -127,7 +128,7 @@ class _BizOrderSheetState extends State<BizOrderSheet> {
 
   @override
   void dispose() {
-    for (final c in [_title, _work, _client, _phone, _prepay, _details]) {
+    for (final c in [_title, _price, _client, _phone, _prepay, _details]) {
       c.dispose();
     }
     for (final l in [..._parts, ..._gone]) {
@@ -138,8 +139,8 @@ class _BizOrderSheetState extends State<BizOrderSheet> {
 
   void _touch([String? _]) => setState(() => _dirty = true);
 
-  int get _total =>
-      (parseMoney(_work.text) ?? 0) +
+  int get _clientPays => parseMoney(_price.text) ?? 0;
+  int get _spent =>
       _parts.fold(0, (s, l) => s + (parseMoney(l.price.text) ?? 0));
 
   // ---------------- due date ----------------
@@ -232,23 +233,21 @@ class _BizOrderSheetState extends State<BizOrderSheet> {
 
     final title = _title.text.trim();
     if (title.isEmpty) return fail('biz_need_title');
-    final lines = <BizLine>[];
+    final ms = DateTime.now().millisecondsSinceEpoch;
+    final costs = <BizLine>[];
     for (final l in _parts) {
       if (l.isEmpty) continue;
       final empty = l.price.text.trim().isEmpty;
       final price = empty ? 0 : parseMoney(l.price.text);
       if (price == null) return fail('biz_bad_amount');
       final name = l.name.text.trim();
-      lines.add(
-          BizLine(name: name.isEmpty ? _tr('biz_part') : name, price: price));
+      costs.add(BizLine(
+          name: name.isEmpty ? _tr('biz_part') : name,
+          price: price,
+          ts: l.ts ?? ms));
     }
-    if (_work.text.trim().isNotEmpty) {
-      final v = parseMoney(_work.text);
-      if (v == null) return fail('biz_bad_amount');
-      if (v > 0) {
-        lines.add(BizLine(name: _tr('biz_work'), price: v, work: true));
-      }
-    }
+    final price = _price.text.trim().isEmpty ? 0 : parseMoney(_price.text);
+    if (price == null) return fail('biz_bad_amount');
     if (_set.requireClient && _client.text.trim().isEmpty) {
       return fail('biz_need_client');
     }
@@ -263,7 +262,6 @@ class _BizOrderSheetState extends State<BizOrderSheet> {
     _saving = true;
     HapticFeedback.lightImpact();
     final state = widget.model.state;
-    final ms = DateTime.now().millisecondsSinceEpoch;
     // The database may have been reloaded while the form was open (widget,
     // notification button): write into the live record, not the old copy.
     final live = _editing
@@ -281,8 +279,16 @@ class _BizOrderSheetState extends State<BizOrderSheet> {
       ..details = _details.text.trim()
       ..client = _client.text.trim()
       ..phone = _phone.text.trim()
-      ..lines = lines
+      ..costs = costs
       ..photos = List.of(_photos);
+
+    // An untouched price keeps the item list of an older order.
+    if (price != r.total) {
+      r.lines = [
+        if (price > 0)
+          BizLine(name: _tr('biz_work'), price: price, work: true),
+      ];
+    }
 
     Entry e;
     if (live != null) {
@@ -409,6 +415,10 @@ class _BizOrderSheetState extends State<BizOrderSheet> {
                         maxLength: 160,
                         key: const ValueKey('biz-title')),
                     gap,
+                    field(_price, tr('biz_client_price'),
+                        money: true, key: const ValueKey('biz-price')),
+                    gap,
+                    BizLabel(tr('biz_costs'), p: p),
                     for (var i = 0; i < _parts.length; i++) _partRow(i, field),
                     Align(
                       alignment: Alignment.centerLeft,
@@ -420,9 +430,6 @@ class _BizOrderSheetState extends State<BizOrderSheet> {
                                 color: p.link, fontWeight: FontWeight.w600)),
                       ),
                     ),
-                    field(_work, tr('biz_work_price'),
-                        money: true, key: const ValueKey('biz-work')),
-                    gap,
                     ..._dueBlock(),
                     gap,
                     Row(
@@ -499,16 +506,23 @@ class _BizOrderSheetState extends State<BizOrderSheet> {
                           mainAxisSize: MainAxisSize.min,
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(tr('biz_total'),
+                            Text(tr('biz_earned'),
                                 style:
                                     TextStyle(fontSize: 12, color: p.textSoft)),
                             FittedBox(
                               fit: BoxFit.scaleDown,
-                              child: Text(fmtMoney(_total, _currency),
+                              child: Text(
+                                  _clientPays == 0
+                                      ? '—'
+                                      : fmtMoney(
+                                          _clientPays - _spent, _currency),
                                   style: TextStyle(
                                       fontSize: 22,
                                       fontWeight: FontWeight.w700,
-                                      color: p.text)),
+                                      color: _clientPays > 0 &&
+                                              _clientPays < _spent
+                                          ? p.moneyOut
+                                          : p.text)),
                             ),
                           ],
                         ),

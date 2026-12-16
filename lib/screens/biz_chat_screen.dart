@@ -548,6 +548,8 @@ class _BizChatScreenState extends State<BizChatScreen> {
               children: [
                 stat('biz_received_today', st.income, p.moneyIn),
                 const SizedBox(width: 8),
+                stat('biz_spent_today', st.spent, p.moneyOut),
+                const SizedBox(width: 8),
                 stat('biz_owed', debt, p.moneyDue),
               ],
             ),
