@@ -4,6 +4,16 @@ All notable TN releases. The newest section is shown to users inside the
 app ("What's new" dialog) — keep entries user-facing and concise.
 Everything published here goes to GitHub in English only.
 
+## [1.32.3] - 2026-12-16
+
+### Changes
+
+- **One list of parts and work in an order:** a line with a minus is money you spent (a part, a delivery), a line with a plus is what you earned. The client's price and your earnings are added up for you, there is no separate price field any more
+- **Full estimate in the receipt:** the client sees every line, parts and work, without signs. Your earnings are not shown
+- **Statistics:** net earnings, expenses and what clients owe you, above the feed and in the report
+- Existing orders are converted, the client's total and debt stay the same. In open orders that had expenses but no price yet, the client's total is now the sum of those expenses
+- Receipts of existing orders now list the parts at the price you paid, so check a receipt before sending it
+
 ## [1.32.2] - 2026-12-16
 
 ### Changes
