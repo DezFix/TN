@@ -12,7 +12,7 @@ import '../src/models.dart';
 import '../src/theme.dart';
 import '../src/undo.dart';
 import '../src/undo_toast.dart';
-import 'biz_form_screen.dart';
+import 'biz_order_sheet.dart';
 import 'biz_receipt_screen.dart';
 
 /// Deletes a record with the usual "Deleted · Undo" toast.
@@ -77,11 +77,8 @@ class _BizRecordScreenState extends State<BizRecordScreen> {
     await saveBizEntry(_m, e);
   }
 
-  Future<void> _edit(Entry e, Chat chat) => Navigator.push<Entry>(
-        context,
-        MaterialPageRoute(
-            builder: (_) => BizFormScreen(model: _m, chat: chat, entry: e)),
-      );
+  Future<void> _edit(Entry e, Chat chat) =>
+      showBizOrderSheet(context, _m, chat, entry: e);
 
   Future<void> _takePayment(Entry e, BizSettings s) async {
     final res = await showPaySheet(context, _m, s, e.biz!);
@@ -210,7 +207,7 @@ class _BizRecordScreenState extends State<BizRecordScreen> {
               }
             },
             itemBuilder: (_) => [
-              _item('edit', Icons.edit_outlined, 'edit', p),
+              if (r.isOrder) _item('edit', Icons.edit_outlined, 'edit', p),
               if (!r.isExpense)
                 _item('receipt', Icons.receipt_long_outlined, 'biz_receipt', p),
               if (open)
@@ -423,6 +420,9 @@ class _BizRecordScreenState extends State<BizRecordScreen> {
     return BizCard(p: p, children: [
       if (r.isExpense)
         BizRow(tr('biz_category'), r.category, p: p)
+      else if (r.lines.isEmpty)
+        Text(tr('biz_no_price'),
+            style: TextStyle(fontSize: 14, color: p.textSoft))
       else
         for (final l in r.lines)
           BizRow(
@@ -467,7 +467,7 @@ class _BizRecordScreenState extends State<BizRecordScreen> {
               label: Text(
                 due == null
                     ? _tr('biz_remind_set')
-                    : _tr('biz_remind_at', [bizDate(due, time: true)]),
+                    : _tr('biz_due_at', [bizDate(due, time: true)]),
                 style: TextStyle(fontSize: 14, color: p.textSoft),
               ),
             ),

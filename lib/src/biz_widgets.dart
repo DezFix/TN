@@ -461,7 +461,7 @@ Widget _handle(Palette p) => Center(
 Future<T?> bizSheet<T>(BuildContext context, Palette p, WidgetBuilder body) =>
     showModalBottomSheet<T>(
       context: context,
-      backgroundColor: p.modalBg,
+      backgroundColor: p.bg,
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),

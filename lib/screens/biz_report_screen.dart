@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
@@ -116,36 +115,6 @@ class _BizReportScreenState extends State<BizReportScreen> {
     String date(DateTime d) => '${two(d.day)}.${two(d.month)}.${d.year}';
     final label = from == last ? date(from) : '${date(from)} – ${date(last)}';
 
-    Widget section(String title, Map<String, int> by, Color color,
-        String Function(String) name) {
-      final max = by.values.fold(0, math.max);
-      final rows = by.entries.toList()
-        ..sort((x, y) => y.value.compareTo(x.value));
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const SizedBox(height: 20),
-          Text(title,
-              style: TextStyle(
-                  fontSize: 16, fontWeight: FontWeight.w600, color: p.text)),
-          const SizedBox(height: 6),
-          for (final r in rows) ...[
-            BizRow(name(r.key), money(r.value), p: p),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: LinearProgressIndicator(
-                value: max <= 0 ? 0 : (r.value / max).clamp(0.0, 1.0),
-                minHeight: 7,
-                color: color,
-                backgroundColor: p.bgChat,
-              ),
-            ),
-            const SizedBox(height: 6),
-          ],
-        ],
-      );
-    }
-
     Widget stat(String key, int v, Color c) => Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -233,35 +202,30 @@ class _BizReportScreenState extends State<BizReportScreen> {
                 ),
             ],
           ),
-          Text(tr('biz_profit'),
+          Text(tr('biz_received'),
               style: TextStyle(fontSize: 14, color: p.textSoft)),
           FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
-            child: Text(money(st.profit),
+            child: Text(money(st.income),
                 style: TextStyle(
                     fontSize: 36,
                     fontWeight: FontWeight.w700,
-                    color: st.profit < 0 ? p.moneyOut : p.text)),
+                    color: p.text)),
           ),
-          const SizedBox(height: 12),
+          // Only people who recorded expenses in 1.32 have any.
+          if (st.expense > 0)
+            BizRow(tr('biz_expenses'), money(-st.expense), p: p),
+          const SizedBox(height: 18),
+          Text(tr('biz_closed_n', ['${st.closed}']),
+              style: TextStyle(
+                  fontSize: 16, fontWeight: FontWeight.w600, color: p.text)),
+          const SizedBox(height: 8),
           Row(children: [
-            stat('biz_income', st.income, p.moneyIn),
+            stat('biz_for_work', st.work, p.moneyIn),
             const SizedBox(width: 20),
-            stat('biz_expense', st.expense, p.moneyOut),
+            stat('biz_for_parts', st.parts, p.text),
           ]),
-          if (st.incomeBy.isEmpty && st.expenseBy.isEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 20),
-              child: Text(tr('biz_no_moves'),
-                  style: TextStyle(fontSize: 14, color: p.textSoft)),
-            ),
-          if (st.incomeBy.isNotEmpty)
-            section(tr('biz_from_where'), st.incomeBy, p.accent,
-                (k) => tr(k == bizOrder ? 'biz_orders' : 'biz_sales')),
-          if (st.expenseBy.isNotEmpty)
-            section(tr('biz_where_to'), st.expenseBy, p.textFaint,
-                (k) => k.isEmpty ? tr('biz_cat_other') : k),
           if (debts.isNotEmpty) ...[
             const SizedBox(height: 22),
             Text(

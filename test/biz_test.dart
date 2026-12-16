@@ -5,7 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tn/screens/biz_archive_screen.dart';
-import 'package:tn/screens/biz_form_screen.dart';
+import 'package:tn/screens/biz_chat_screen.dart' show voiceTitle;
+import 'package:tn/screens/biz_order_sheet.dart';
 import 'package:tn/screens/biz_receipt_screen.dart';
 import 'package:tn/screens/biz_record_screen.dart';
 import 'package:tn/screens/biz_report_screen.dart';
@@ -83,17 +84,9 @@ void main() {
     });
   });
 
-  test('quick entry', () {
-    final a = parseQuick('чехол 2 по 500 Иван')!;
-    expect([a.name, a.qty, a.price, a.client], ['чехол', 2.0, 50000, 'Иван']);
-    final b = parseQuick('стекло 400')!;
-    expect([b.name, b.price, b.expense], ['стекло', 40000, false]);
-    final c = parseQuick('-3200 дисплеи')!;
-    expect([c.name, c.price, c.expense], ['дисплеи', 320000, true]);
-    expect(parseQuick('ремонт экрана 1 400 ₽')!.price, 140000);
-    expect(parseQuick('позвонить Ивану'), isNull);
-    expect(parseQuick('позвонить +7 921 555-01-01'), isNull);
-    expect(parseQuick('встреча в 15:30'), isNull);
+  test('dictated text becomes a clean title', () {
+    expect(voiceTitle('  работа с\n ноутбуком. '), 'Работа с ноутбуком');
+    expect(voiceTitle(' ... '), '');
   });
 
   group('orders', () {
@@ -165,8 +158,12 @@ void main() {
         'RUB',
         DateTime(2026, 12).millisecondsSinceEpoch,
         DateTime(2027).millisecondsSinceEpoch);
-    expect([dec.income, dec.expense, dec.profit], [90000, 30000, 60000]);
-    expect(dec.expenseBy, {'Аренда': 30000});
+    expect([dec.income, dec.expense, dec.closed], [90000, 30000, 0]);
+    list.first.biz!
+      ..lines.add(BizLine(name: 'Работа', price: 5000, work: true))
+      ..closedAt = ms;
+    final s = bizStats(list, 'RUB', ms, ms + 1);
+    expect([s.closed, s.work, s.parts], [1, 5000, 140000]);
   });
 
   test('csv is safe to open in a spreadsheet', () {
@@ -245,83 +242,119 @@ void main() {
       await t.pumpAndSettle();
     }
 
-    testWidgets('quick text opens a filled sale and saves it', (t) async {
-      final m = model();
-      await open(t, ChatScreen(model: m, chatId: 'c1'));
-      await t.enterText(find.byType(TextField), 'чехол 2 по 500 Иван');
-      await t.pump();
-      await t.tap(find.byIcon(Icons.send));
-      await t.pumpAndSettle();
-      expect(find.byType(BizFormScreen), findsOneWidget);
-      await t.tap(find.text(m.tr('save')));
-      await t.pumpAndSettle();
-      final r = m.state.entries.single.biz!;
-      expect([r.kind, r.total, r.paid, r.client], [bizSale, 100000, 100000, 'Иван']);
-      expect(find.byType(BizFormScreen), findsNothing);
-      expect(find.text('чехол × 2'), findsOneWidget);
-    });
+    Finder field(AppModel m, String key) =>
+        find.widgetWithText(TextField, m.tr(key));
 
-    testWidgets('plain words stay a note', (t) async {
-      final m = model();
-      await open(t, ChatScreen(model: m, chatId: 'c1'));
-      await t.enterText(find.byType(TextField), 'позвонить Ивану');
-      await t.pump();
-      await t.tap(find.byIcon(Icons.send));
-      await t.pumpAndSettle();
-      expect(m.state.entries.single.type, 'text');
-      expect(find.text('позвонить Ивану'), findsOneWidget);
-    });
-
-    testWidgets('order: create, close with debt, find in the archive',
+    testWidgets('order: type, fill in, close with debt, find in the archive',
         (t) async {
       final m = model();
       await open(t, ChatScreen(model: m, chatId: 'c1'));
-      await t.tap(find.text(m.tr('biz_order')));
-      await t.pumpAndSettle();
-      await t.tap(find.text(m.tr('save')));
+      expect(find.text(m.tr('biz_sale')), findsNothing);
+      expect(find.text(m.tr('biz_expense')), findsNothing);
+      await t.enterText(find.byType(TextField), 'Работа с ноутбуком');
       await t.pump();
-      expect(m.state.entries, isEmpty, reason: 'empty order is refused');
-      await t.enterText(find.byType(TextField).first, 'Замена экрана');
-      await t.enterText(
-          find.widgetWithText(TextField, m.tr('biz_line_name')), 'Дисплей');
-      await t.enterText(
-          find.widgetWithText(TextField, m.tr('biz_price')), '1400');
-      await t.tap(find.text(m.tr('save')));
+      await t.tap(find.byIcon(Icons.send));
+      await t.pumpAndSettle();
+      expect(find.byType(BizOrderSheet), findsOneWidget);
+      await t.enterText(field(m, 'biz_part'), 'Клавиатура');
+      await t.enterText(field(m, 'biz_price'), '1400');
+      await t.enterText(field(m, 'biz_work_price'), '600');
+      await t.ensureVisible(find.text(m.tr('tomorrow')));
+      await t.tap(find.text(m.tr('tomorrow')));
+      await t.pump();
+      await t.tap(find.text(m.tr('biz_create_order')));
       await t.pumpAndSettle();
       final e = m.state.entries.single;
-      expect([e.biz!.number, e.biz!.debt], [1, 140000]);
+      final r = e.biz!;
+      expect([r.kind, r.number, r.title], [bizOrder, 1, 'Работа с ноутбуком']);
+      expect([r.total, r.workSum, r.debt], [200000, 60000, 200000]);
+      expect(DateTime.fromMillisecondsSinceEpoch(e.dueAt!).hour, 18);
+      expect(find.byType(BizOrderSheet), findsNothing);
 
-      await t.tap(find.text('Замена экрана'));
+      await t.tap(find.text('Работа с ноутбуком'));
       await t.pumpAndSettle();
       expect(find.byType(BizRecordScreen), findsOneWidget);
       await t.tap(find.text(m.tr('biz_st_done')));
       await t.pumpAndSettle();
       await t.tap(find.text(m.tr('biz_close_debt')));
       await t.pumpAndSettle();
-      expect(e.biz!.isClosed, isTrue);
-      expect(e.biz!.debt, 140000);
+      expect(r.isClosed, isTrue);
       await t.tap(find.byIcon(Icons.arrow_back));
       await t.pumpAndSettle();
-      expect(find.text('Замена экрана'), findsNothing);
+      expect(find.text('Работа с ноутбуком'), findsNothing);
       await t.tap(find.byTooltip(m.tr('biz_archive')));
       await t.pumpAndSettle();
-      expect(find.byType(BizArchiveScreen), findsOneWidget);
-      expect(find.text('Замена экрана'), findsOneWidget);
+      expect(find.text('Работа с ноутбуком'), findsOneWidget);
     });
 
-    testWidgets('leaving a filled form asks first', (t) async {
+    testWidgets('an order needs only a title', (t) async {
       final m = model();
       await open(t, ChatScreen(model: m, chatId: 'c1'));
-      await t.tap(find.text(m.tr('biz_sale')));
-      await t.pumpAndSettle();
-      await t.enterText(find.byType(TextField).first, 'Иван');
+      await t.enterText(find.byType(TextField), 'Чистка');
       await t.pump();
-      await t.tap(find.byIcon(Icons.close).first);
+      await t.tap(find.byIcon(Icons.send));
+      await t.pumpAndSettle();
+      await t.tap(find.text(m.tr('biz_create_order')));
+      await t.pumpAndSettle();
+      expect(m.state.entries.single.biz!.total, 0);
+      expect(m.state.entries.single.dueAt, isNull);
+    });
+
+    testWidgets('editing keeps money, number and older quantities', (t) async {
+      final r = order(pays: [BizPay(amount: 50000, method: 'Карта', ts: ms)])
+        ..lines = [
+          BizLine(name: 'Винт', qty: 3, price: 1000),
+          BizLine(name: 'Работа', price: 70000, work: true),
+        ];
+      final m = model([rec(r)]);
+      await open(t, BizRecordScreen(model: m, entryId: 'e1'));
+      await t.tap(find.byIcon(Icons.more_vert));
+      await t.pumpAndSettle();
+      await t.tap(find.text(m.tr('edit')));
+      await t.pumpAndSettle();
+      await t.enterText(find.byKey(const ValueKey('biz-title')), 'Новое');
+      await t.tap(find.text(m.tr('save')));
+      await t.pumpAndSettle();
+      final now = m.state.entries.single.biz!;
+      expect([now.title, now.total, now.workSum, now.paid, now.number],
+          ['Новое', 73000, 70000, 50000, 1]);
+    });
+
+    testWidgets('sales and expenses from 1.32 stay readable', (t) async {
+      final m = model([
+        rec(BizRecord(
+            kind: bizExpense,
+            currency: 'RUB',
+            title: 'Дисплеи',
+            lines: [BizLine(name: 'x', price: 100)])),
+      ]);
+      await open(t, ChatScreen(model: m, chatId: 'c1'));
+      await t.tap(find.text('Дисплеи'));
+      await t.pumpAndSettle();
+      await t.tap(find.byIcon(Icons.more_vert));
+      await t.pumpAndSettle();
+      expect(find.text(m.tr('edit')), findsNothing);
+      expect(find.text(m.tr('biz_delete_record')), findsOneWidget);
+    });
+
+    testWidgets('leaving a filled form asks first, the text is kept',
+        (t) async {
+      final m = model();
+      await open(t, ChatScreen(model: m, chatId: 'c1'));
+      await t.enterText(find.byType(TextField), 'Чистка');
+      await t.pump();
+      await t.tap(find.byIcon(Icons.send));
+      await t.pumpAndSettle();
+      await t.enterText(field(m, 'biz_work_price'), '500');
+      await t.pump();
+      // Back button and a tap outside go the same way.
+      await t.tapAt(const Offset(180, 8));
       await t.pumpAndSettle();
       expect(find.text(m.tr('biz_discard')), findsOneWidget);
       await t.tap(find.text(m.tr('biz_leave')));
       await t.pumpAndSettle();
-      expect(find.byType(BizFormScreen), findsNothing);
+      expect(find.byType(BizOrderSheet), findsNothing);
+      expect(find.text('Чистка'), findsOneWidget);
       expect(m.state.entries, isEmpty);
     });
 
@@ -362,9 +395,6 @@ void main() {
       await t.ensureVisible(kind.first);
       await t.tap(kind.first);
       await t.pumpAndSettle();
-      await t.ensureVisible(find.text(m.tr('biz_tpl_sales')));
-      await t.tap(find.text(m.tr('biz_tpl_sales')));
-      await t.pump();
       final eur = find.textContaining(m.tr('biz_cur_EUR'));
       await t.ensureVisible(eur);
       await t.tap(eur);
@@ -373,7 +403,6 @@ void main() {
       await t.pumpAndSettle();
       expect(res!.isBiz, isTrue);
       expect(res!.biz!.currency, 'EUR');
-      expect(res!.biz!.buttons, [bizSale, bizExpense]);
     });
 
     for (final lang in ['ru', 'de']) {
@@ -398,9 +427,11 @@ void main() {
           ChatScreen(model: m, chatId: 'c1'),
           for (final id in ['e1', 'e2', 'e3'])
             BizRecordScreen(model: m, entryId: id),
-          for (final k in [bizSale, bizOrder, bizExpense])
-            BizFormScreen(model: m, chat: c, kind: k),
-          BizFormScreen(model: m, chat: c, entry: m.state.entries.first),
+          Scaffold(
+              body: BizOrderSheet(model: m, chat: c, photos: const ['x.jpg'])),
+          Scaffold(
+              body: BizOrderSheet(
+                  model: m, chat: c, entry: m.state.entries.first)),
           BizReceiptScreen(model: m, chat: c, entry: m.state.entries[1]),
           BizReportScreen(model: m, chat: c),
           BizArchiveScreen(model: m, chat: c),

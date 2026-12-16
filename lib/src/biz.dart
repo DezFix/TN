@@ -68,11 +68,15 @@ String fmtQty(double q) {
 }
 
 class BizLine {
-  BizLine({required this.name, this.qty = 1, this.price = 0});
+  BizLine(
+      {required this.name, this.qty = 1, this.price = 0, this.work = false});
 
   String name;
   double qty;
   int price;
+
+  /// Own work, as opposed to parts bought for the order.
+  bool work;
 
   int get sum => (qty * price).round();
 
@@ -80,9 +84,11 @@ class BizLine {
         name: j['name'] as String? ?? '',
         qty: (j['qty'] as num?)?.toDouble() ?? 1,
         price: (j['price'] as num?)?.toInt() ?? 0,
+        work: j['work'] as bool? ?? false,
       );
 
-  Map<String, dynamic> toJson() => {'name': name, 'qty': qty, 'price': price};
+  Map<String, dynamic> toJson() =>
+      {'name': name, 'qty': qty, 'price': price, if (work) 'work': true};
 }
 
 /// Money received; negative when it was returned to the client.
@@ -117,6 +123,8 @@ class BizStep {
   Map<String, dynamic> toJson() => {'name': name, 'ts': ts};
 }
 
+// New records are always orders. Sales and expenses could be added in 1.32
+// and are still shown and counted.
 const bizSale = 'sale';
 const bizOrder = 'order';
 const bizExpense = 'expense';
@@ -172,6 +180,7 @@ class BizRecord {
   bool get isClosed => closedAt != null;
 
   int get total => lines.fold(0, (s, l) => s + l.sum);
+  int get workSum => lines.fold(0, (s, l) => s + (l.work ? l.sum : 0));
   int get paid => pays.fold(0, (s, p) => s + p.amount);
 
   /// What the client still has to pay.
@@ -226,22 +235,19 @@ class BizSettings {
   BizSettings({
     this.currency,
     this.methods,
-    this.categories,
     this.statuses,
     this.showTotals = true,
     this.archiveDays = 0,
     this.remindDays = 1,
-    List<String>? buttons,
     this.header = '',
     this.warrantyDays = 0,
     this.requireClient = false,
     this.lastNumber = 0,
-  }) : buttons = buttons ?? const [bizSale, bizOrder, bizExpense];
+  });
 
   /// Null = by the interface language (only meaningful for the defaults).
   String? currency;
   List<String>? methods;
-  List<String>? categories;
   List<BoardColumn>? statuses;
   bool showTotals;
 
@@ -250,7 +256,6 @@ class BizSettings {
 
   /// Days until "the order was not picked up" reminder; 0 = off.
   int remindDays;
-  List<String> buttons;
   String header;
   int warrantyDays;
   bool requireClient;
@@ -259,15 +264,6 @@ class BizSettings {
   List<String> methodsOf(Tr tr) => (methods?.isNotEmpty ?? false)
       ? methods!
       : [tr('biz_cash'), tr('biz_card'), tr('biz_transfer')];
-
-  List<String> categoriesOf(Tr tr) => (categories?.isNotEmpty ?? false)
-      ? categories!
-      : [
-          tr('biz_cat_goods'),
-          tr('biz_cat_rent'),
-          tr('biz_cat_delivery'),
-          tr('biz_cat_other'),
-        ];
 
   /// The last one closes the order, the one before it means "ready".
   List<BoardColumn> statusesOf(Tr tr) => (statuses?.length ?? 0) >= 2
@@ -287,14 +283,12 @@ class BizSettings {
   factory BizSettings.fromJson(Map<String, dynamic> j) => BizSettings(
         currency: j['currency'] as String?,
         methods: j['methods'] == null ? null : _strings(j['methods']),
-        categories: j['categories'] == null ? null : _strings(j['categories']),
         statuses: j['statuses'] == null
             ? null
             : _list(j['statuses'], BoardColumn.fromJson),
         showTotals: j['showTotals'] as bool? ?? true,
         archiveDays: (j['archiveDays'] as num?)?.toInt() ?? 0,
         remindDays: (j['remindDays'] as num?)?.toInt() ?? 1,
-        buttons: j['buttons'] == null ? null : _strings(j['buttons']),
         header: j['header'] as String? ?? '',
         warrantyDays: (j['warrantyDays'] as num?)?.toInt() ?? 0,
         requireClient: j['requireClient'] as bool? ?? false,
@@ -304,13 +298,11 @@ class BizSettings {
   Map<String, dynamic> toJson() => {
         if (currency != null) 'currency': currency,
         if (methods != null) 'methods': methods,
-        if (categories != null) 'categories': categories,
         if (statuses != null)
           'statuses': statuses!.map((s) => s.toJson()).toList(),
         'showTotals': showTotals,
         'archiveDays': archiveDays,
         'remindDays': remindDays,
-        'buttons': buttons,
         if (header.isNotEmpty) 'header': header,
         'warrantyDays': warrantyDays,
         'requireClient': requireClient,
@@ -434,91 +426,16 @@ String bizText(BizRecord r, Tr tr) {
   return [first, ...rest].join('\n');
 }
 
-// ---------------- quick entry ----------------
-
-class BizDraft {
-  BizDraft({
-    this.name = '',
-    this.qty = 1,
-    required this.price,
-    this.client = '',
-    this.expense = false,
-  });
-
-  final String name;
-  final double qty;
-  final int price;
-  final String client;
-  final bool expense;
-}
-
-const _num = r'(\d{1,3}(?:[  ]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)';
-const _cur = r'(?:\s*(?:₽|₴|€|\$|руб(?:\.|лей|ля)?|грн\.?|евро|євро|eur|usd|р\.)(?=\s|$))?';
-final _quickQty = RegExp(
-  r'^(.+?)\s+(\d+(?:[.,]\d{1,3})?)\s*(?:по|x|х|×|\*|@|at|à|por|je|за)\s*' +
-      _num +
-      _cur +
-      r'(?:\s+(.*))?$',
-  caseSensitive: false,
-);
-final _quickOne = RegExp(
-  r'^(.+?)\s+' + _num + _cur + r'(?:\s+(\D*))?$',
-  caseSensitive: false,
-);
-final _quickMinus = RegExp(
-  r'^[-−–]\s*' + _num + _cur + r'\s*(.*)$',
-  caseSensitive: false,
-);
-
-/// "чехол 2 по 500 Иван", "стекло 400", "-3200 дисплеи". Null = no amount,
-/// the text is a plain note.
-BizDraft? parseQuick(String text) {
-  final t = text.trim().replaceAll(RegExp(r'\s+'), ' ');
-  final minus = _quickMinus.firstMatch(t);
-  if (minus != null) {
-    final price = parseMoney(minus.group(1)!);
-    if (price == null || price == 0) return null;
-    return BizDraft(
-        name: minus.group(2)!.trim(), price: price, expense: true);
-  }
-  final q = _quickQty.firstMatch(t);
-  if (q != null) {
-    final qty = parseQty(q.group(2)!);
-    final price = parseMoney(q.group(3)!);
-    if (qty != null && price != null) {
-      return BizDraft(
-        name: q.group(1)!.trim(),
-        qty: qty,
-        price: price,
-        client: (q.group(4) ?? '').trim(),
-      );
-    }
-  }
-  final o = _quickOne.firstMatch(t);
-  if (o != null) {
-    final price = parseMoney(o.group(2)!);
-    if (price != null && price > 0) {
-      return BizDraft(
-        name: o.group(1)!.trim(),
-        price: price,
-        client: (o.group(3) ?? '').trim(),
-      );
-    }
-  }
-  return null;
-}
-
 // ---------------- report ----------------
 
 class BizStats {
   int income = 0;
   int expense = 0;
 
-  /// Income by record kind, expenses by category.
-  final Map<String, int> incomeBy = {};
-  final Map<String, int> expenseBy = {};
-
-  int get profit => income - expense;
+  /// Orders handed over: own work and parts.
+  int closed = 0;
+  int work = 0;
+  int parts = 0;
 }
 
 /// Money that actually moved in [from, to): payments count on the day they
@@ -532,13 +449,16 @@ BizStats bizStats(Iterable<Entry> entries, String currency, int from, int to) {
     if (r.isExpense) {
       if (!inside(e.ts)) continue;
       s.expense += r.total;
-      s.expenseBy[r.category] = (s.expenseBy[r.category] ?? 0) + r.total;
       continue;
     }
     for (final p in r.pays) {
       if (!inside(p.ts)) continue;
       s.income += p.amount;
-      s.incomeBy[r.kind] = (s.incomeBy[r.kind] ?? 0) + p.amount;
+    }
+    if (r.isOrder && r.isClosed && !r.cancelled && inside(r.closedAt!)) {
+      s.closed++;
+      s.work += r.workSum;
+      s.parts += r.total - r.workSum;
     }
   }
   return s;
@@ -570,7 +490,8 @@ String bizCsv(Iterable<Entry> entries, Tr tr) {
       tr('biz_what'),
       tr('biz_client'),
       tr('biz_phone'),
-      tr('biz_category'),
+      tr('biz_parts'),
+      tr('biz_work'),
       tr('biz_total'),
       tr('biz_paid'),
       tr('biz_debt'),
@@ -588,7 +509,8 @@ String bizCsv(Iterable<Entry> entries, Tr tr) {
       bizTitle(r),
       r.client,
       r.phone,
-      r.category,
+      r.isOrder ? plainMoney(r.total - r.workSum) : '',
+      r.isOrder ? plainMoney(r.workSum) : '',
       plainMoney(r.isExpense ? -r.total : r.total),
       r.isExpense ? '' : plainMoney(r.paid),
       r.isExpense ? '' : plainMoney(r.debt),

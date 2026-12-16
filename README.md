@@ -24,7 +24,7 @@ Creating a chat picks its name, type, icon and color. Types:
 - **Tasks** — tasks with checkboxes, deadlines and repeats;
 - **RSS channel** — read-only feed, new posts arrive as messages;
 - **Kanban** — board with columns (in beta for now, see below);
-- **Business** — sales, orders and expenses for a small shop or workshop (see below).
+- **Business** — repair and service orders: parts, work, client, deadline (see below).
 
 <img src="doc/screen/03_new_chat.png" width="270" alt="Creating a chat">
 
@@ -80,13 +80,13 @@ A new chat type for running work in columns. Three by default — Idea / In prog
 
 ## Business chat
 
-For people who sell or repair things and want to note what came, what went out and who owes money.
+For people who repair things or work to order.
 
-- three buttons: **Sale**, **Order**, **Expense**; typing `case 2 x 500 John` opens the form already filled in;
-- an order has a number, statuses, prepayment, warranty and a pick-up reminder; closed orders move to a searchable archive;
+- type what has to be done and tap send, or dictate it: the speech is recognised on the device. A form opens, like in a tasks chat: parts with prices, price of work, deadline, client;
+- an order has a number, statuses, prepayment, warranty and a reminder; closed orders move to a searchable archive;
 - a client receipt as a picture or PDF (not a fiscal document);
-- a report for a day, week, month or any period, debts, CSV export;
-- currency, payment methods, categories, statuses and the receipt header are set in Settings → Business notes, and separately in each chat.
+- a report for a day, week, month or any period: money received, how much was work and how much parts, debts, CSV export;
+- currency, payment methods, statuses and the receipt header are set in Settings → Business notes, and separately in each chat.
 
 ## Widgets
 

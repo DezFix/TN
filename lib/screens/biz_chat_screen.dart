@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:record/record.dart';
 
 import '../src/app_lock.dart';
 import '../src/app_model.dart';
@@ -14,11 +15,11 @@ import '../src/dialogs.dart';
 import '../src/media.dart';
 import '../src/models.dart';
 import '../src/reminders.dart';
-import '../src/speech_service.dart';
 import '../src/theme.dart';
+import '../src/voice_ai.dart';
 import '../src/widgets.dart';
 import 'biz_archive_screen.dart';
-import 'biz_form_screen.dart';
+import 'biz_order_sheet.dart';
 import 'biz_record_screen.dart';
 import 'biz_report_screen.dart';
 import 'biz_settings_screen.dart';
@@ -30,7 +31,8 @@ IconData bizIcon(String kind) => switch (kind) {
       _ => Icons.shopping_bag_outlined,
     };
 
-/// Feed of a business chat: sales, orders, expenses and plain notes.
+/// Feed of a business chat: orders, made the way tasks are: type or say what
+/// has to be done, then fill in the form.
 class BizChatScreen extends StatefulWidget {
   const BizChatScreen({
     super.key,
@@ -49,12 +51,37 @@ class BizChatScreen extends StatefulWidget {
   State<BizChatScreen> createState() => _BizChatScreenState();
 }
 
+enum _Voice { idle, download, record, transcribe }
+
+void _dropFile(String? path) {
+  if (path == null) return;
+  try {
+    File(path).deleteSync();
+  } catch (_) {}
+}
+
+/// Recognised speech as an order title: one line, no final full stop.
+String voiceTitle(String raw) {
+  final t = raw
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim()
+      .replaceFirst(RegExp(r'[.…]+$'), '')
+      .trim();
+  return t.isEmpty ? t : t[0].toUpperCase() + t.substring(1);
+}
+
 class _BizChatScreenState extends State<BizChatScreen> {
   final _text = TextEditingController();
   final _list = ScrollController();
-  String _filter = 'all'; // all | sale | order | expense | debt
   bool _locked = false;
-  bool _listening = false;
+
+  // Voice -> order title, recognised on the device.
+  AudioRecorder? _recorder;
+  Timer? _recTimer;
+  String? _recPath;
+  int _recSec = 0;
+  _Voice _voice = _Voice.idle;
+  double? _progress;
 
   AppModel get _m => widget.model;
   Tr get _tr => _m.tr;
@@ -78,7 +105,18 @@ class _BizChatScreenState extends State<BizChatScreen> {
   @override
   void dispose() {
     _m.removeListener(_onModel);
-    if (_listening) SpeechService.cancel();
+    _recTimer?.cancel();
+    final rec = _recorder;
+    if (rec != null) {
+      final path = _recPath;
+      unawaited(() async {
+        try {
+          await rec.stop();
+          await rec.dispose();
+        } catch (_) {}
+        _dropFile(path);
+      }());
+    }
     _text.dispose();
     _list.dispose();
     super.dispose();
@@ -110,83 +148,32 @@ class _BizChatScreenState extends State<BizChatScreen> {
   Future<void> _push(Widget screen) =>
       Navigator.push(context, MaterialPageRoute<void>(builder: (_) => screen));
 
-  /// The form; a new order opens its card, so the receipt is one tap away.
-  Future<void> _form(String kind,
-      {BizDraft? draft, List<String> photos = const []}) async {
-    final e = await Navigator.push<Entry>(
-      context,
-      MaterialPageRoute(
-        builder: (_) => BizFormScreen(
-            model: _m, chat: _chat!, kind: kind, draft: draft, photos: photos),
-      ),
-    );
-    if (e == null || !mounted) return;
-    if (draft != null) _text.clear();
-    setState(() => _filter = 'all');
+  // ---------------- new order ----------------
+
+  Future<void> _order({String title = '', List<String> photos = const []}) async {
+    final chat = _chat;
+    if (chat == null) return;
+    final e = await showBizOrderSheet(context, _m, chat,
+        title: title, photos: photos);
+    if (!mounted) return;
+    if (e == null) {
+      // Keep dictated words: closing the form must not lose them.
+      if (title.isNotEmpty) setState(() => _text.text = title);
+      return;
+    }
+    setState(_text.clear);
     if (_list.hasClients) _list.jumpTo(0);
   }
 
-  // ---------------- quick entry ----------------
-
-  Future<void> _send() async {
+  void _send() {
     final text = _text.text.trim();
     if (text.isEmpty) return;
-    if (_listening) await _stopListening();
-    final draft = parseQuick(text);
-    if (draft != null) {
-      final buttons = _chat!.biz!.buttons;
-      // The form is shown filled in, so a misread amount never slips by.
-      await _form(
-        draft.expense
-            ? bizExpense
-            : buttons.contains(bizSale) || buttons.isEmpty
-                ? bizSale
-                : buttons.first,
-        draft: draft,
-      );
-      return;
-    }
     HapticFeedback.lightImpact();
-    _m.state.entries.add(Entry(
-      id: uid('e'),
-      chatId: widget.chatId,
-      type: 'text',
-      ts: DateTime.now().millisecondsSinceEpoch,
-      text: text,
-      tags: extractTags(text),
-    ));
-    _text.clear();
-    setState(() => _filter = 'all');
-    await _m.save();
-    _m.refresh();
+    unawaited(_order(title: text));
   }
 
-  Future<void> _listen() async {
-    HapticFeedback.mediumImpact();
-    setState(() => _listening = true);
-    final ok = await SpeechService.startListening(
-      localeId: SpeechService.localeFor(_m.state.lang),
-      onResult: (text, isFinal) {
-        if (!mounted || !_listening) return;
-        setState(() {
-          _text.text = text;
-          if (isFinal) _listening = false;
-        });
-      },
-    );
-    if (!ok && mounted) {
-      setState(() => _listening = false);
-      bizToast(context, _tr('ai_unavailable'));
-    }
-  }
-
-  Future<void> _stopListening() async {
-    await SpeechService.stop();
-    if (mounted) setState(() => _listening = false);
-  }
-
-  /// Photo of a receipt -> expense with the picture already attached.
-  Future<void> _snapReceipt() async {
+  /// Photo of the thing to repair -> order with the picture attached.
+  Future<void> _snap() async {
     final camera = Platform.isAndroid || Platform.isIOS;
     try {
       final f = await ImagePicker().pickImage(
@@ -197,10 +184,100 @@ class _BizChatScreenState extends State<BizChatScreen> {
         await MediaStore().remove(name);
         return;
       }
-      await _form(bizExpense, photos: [name]);
+      await _order(title: _text.text.trim(), photos: [name]);
     } catch (_) {
       if (mounted) bizToast(context, _tr('photo_error'));
     }
+  }
+
+  // ---------------- voice ----------------
+
+  Future<void> _startVoice() async {
+    if (_voice != _Voice.idle) return;
+    HapticFeedback.mediumImpact();
+    if (!await VoiceAi.isModelReady()) {
+      if (!mounted) return;
+      if (!await bizConfirm(
+          context, p, _tr, _tr('biz_ai_ask'), _tr('biz_ai_get'))) {
+        return;
+      }
+      if (!mounted) return;
+      setState(() {
+        _voice = _Voice.download;
+        _progress = null;
+      });
+      final ok = await VoiceAi.ensureModelDownloaded(onProgress: (v) {
+        if (mounted && v - (_progress ?? -1) >= .01) {
+          setState(() => _progress = v);
+        }
+      });
+      if (!mounted) return;
+      setState(() => _voice = _Voice.idle);
+      bizToast(context, _tr(ok ? 'biz_ai_ready' : 'ai_model_missing'));
+      return;
+    }
+    try {
+      final rec = _recorder ??= AudioRecorder();
+      if (!await rec.hasPermission()) {
+        if (mounted) bizToast(context, _tr('record_error'));
+        return;
+      }
+      if (!mounted) return;
+      final path = '${Directory.systemTemp.path}${Platform.pathSeparator}'
+          '${uid('rec')}.m4a';
+      _recPath = path;
+      await rec.start(const RecordConfig(encoder: AudioEncoder.aacLc),
+          path: path);
+      if (!mounted) return;
+      setState(() {
+        _voice = _Voice.record;
+        _recSec = 0;
+      });
+      _recTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (!mounted) return;
+        setState(() => _recSec++);
+        if (_recSec >= 60) unawaited(_stopVoice());
+      });
+    } catch (_) {
+      if (mounted) bizToast(context, _tr('record_error'));
+    }
+  }
+
+  Future<void> _stopVoice({bool cancel = false}) async {
+    if (_voice != _Voice.record) return;
+    _recTimer?.cancel();
+    final use = !cancel && _recSec >= 1;
+    setState(() {
+      _voice = use ? _Voice.transcribe : _Voice.idle;
+      _progress = null;
+    });
+    final path = _recPath;
+    _recPath = null;
+    try {
+      await _recorder?.stop();
+    } catch (_) {}
+    if (!use) {
+      _dropFile(path);
+      if (!cancel && mounted) bizToast(context, _tr('rec_too_short'));
+      return;
+    }
+    final text = await VoiceAi.transcribeFile(
+      path!,
+      appLang: _m.state.lang,
+      detectLanguage: false,
+      onProgress: (v) {
+        if (mounted) setState(() => _progress = v / 100);
+      },
+    );
+    _dropFile(path);
+    if (!mounted) return;
+    setState(() => _voice = _Voice.idle);
+    final title = voiceTitle(text ?? '');
+    if (title.isEmpty) {
+      bizToast(context, _tr('transcribe_failed'));
+      return;
+    }
+    await _order(title: title);
   }
 
   // ---------------- menu ----------------
@@ -271,19 +348,18 @@ class _BizChatScreenState extends State<BizChatScreen> {
       context,
       p,
       e.biz == null ? _tr('biz_note') : bizKindLabel(e.biz!, _tr),
-      [('edit', _tr('edit')), ('copy', _tr('copy')), ('delete', _tr('delete'))],
+      [
+        if (e.biz?.isOrder ?? true) ('edit', _tr('edit')),
+        ('copy', _tr('copy')),
+        ('delete', _tr('delete')),
+      ],
       '',
     );
     if (v == null || !mounted) return;
     switch (v) {
       case 'edit':
         if (e.biz != null) {
-          await Navigator.push<Entry>(
-            context,
-            MaterialPageRoute(
-                builder: (_) =>
-                    BizFormScreen(model: _m, chat: _chat!, entry: e)),
-          );
+          await showBizOrderSheet(context, _m, _chat!, entry: e);
           return;
         }
         final text =
@@ -331,8 +407,6 @@ class _BizChatScreenState extends State<BizChatScreen> {
     }
     final s = chat.biz!;
     final own = _m.state.ownEntriesFor(chat.id);
-    final hasOrders =
-        s.buttons.contains(bizOrder) || own.any((e) => e.biz?.isOrder ?? false);
     return Scaffold(
       backgroundColor: p.bg,
       appBar: AppBar(
@@ -366,12 +440,11 @@ class _BizChatScreenState extends State<BizChatScreen> {
           ],
         ),
         actions: [
-          if (hasOrders)
-            IconButton(
-              tooltip: _tr('biz_archive'),
-              onPressed: () => _push(BizArchiveScreen(model: _m, chat: chat)),
-              icon: Icon(Icons.inventory_2_outlined, color: p.link),
-            ),
+          IconButton(
+            tooltip: _tr('biz_archive'),
+            onPressed: () => _push(BizArchiveScreen(model: _m, chat: chat)),
+            icon: Icon(Icons.inventory_2_outlined, color: p.link),
+          ),
           IconButton(
             tooltip: _tr('biz_report'),
             onPressed: () => _push(BizReportScreen(model: _m, chat: chat)),
@@ -411,9 +484,9 @@ class _BizChatScreenState extends State<BizChatScreen> {
       body: Column(
         children: [
           if (s.showTotals) _totals(own, s),
-          _filters(hasOrders),
+          const SizedBox(height: 6),
           Expanded(child: _feed(own, s)),
-          _composer(s),
+          _composer(),
         ],
       ),
     );
@@ -473,9 +546,7 @@ class _BizChatScreenState extends State<BizChatScreen> {
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             child: Row(
               children: [
-                stat('biz_income_today', st.income, p.moneyIn),
-                const SizedBox(width: 8),
-                stat('biz_expense_today', st.expense, p.moneyOut),
+                stat('biz_received_today', st.income, p.moneyIn),
                 const SizedBox(width: 8),
                 stat('biz_owed', debt, p.moneyDue),
               ],
@@ -486,40 +557,11 @@ class _BizChatScreenState extends State<BizChatScreen> {
     );
   }
 
-  Widget _filters(bool hasOrders) => SizedBox(
-        height: 58,
-        child: ListView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          children: [
-            for (final (v, key) in [
-              ('all', 'biz_all'),
-              (bizSale, 'biz_sales'),
-              if (hasOrders) (bizOrder, 'biz_orders'),
-              (bizExpense, 'biz_expenses'),
-              ('debt', 'biz_debts'),
-            ])
-              Padding(
-                padding: const EdgeInsets.only(right: 6),
-                child: BizChip(
-                    label: _tr(key),
-                    p: p,
-                    selected: _filter == v,
-                    onTap: () => setState(() => _filter = v)),
-              ),
-          ],
-        ),
-      );
-
   Widget _feed(List<Entry> own, BizSettings s) {
     final now = DateTime.now();
     final shown = own.where((e) {
       final r = e.biz;
-      // An unpaid order stays findable under "Debts" after it is archived.
-      if (_filter == 'debt') return r != null && r.debt > 0;
-      if (r == null) return _filter == 'all';
-      if (isBizArchived(r, s, now)) return false;
-      return _filter == 'all' || r.kind == _filter;
+      return r == null || !isBizArchived(r, s, now);
     }).toList()
       ..sort((a, b) => b.ts.compareTo(a.ts));
     if (shown.isEmpty) {
@@ -528,7 +570,7 @@ class _BizChatScreenState extends State<BizChatScreen> {
           p: p,
           icon: Icons.receipt_long_outlined,
           title: _tr('biz_feed_empty'),
-          subtitle: _filter == 'all' ? _tr('biz_feed_empty_hint') : null,
+          subtitle: _tr('biz_feed_empty_hint'),
         ),
       );
     }
@@ -607,6 +649,8 @@ class _BizChatScreenState extends State<BizChatScreen> {
         : r.isOrder
             ? p.link
             : p.moneyIn;
+    final late =
+        e.dueAt != null && e.dueAt! < DateTime.now().millisecondsSinceEpoch;
     final statuses = s.statusesOf(_tr);
     final Widget? badge;
     if (r.isOrder) {
@@ -663,7 +707,8 @@ class _BizChatScreenState extends State<BizChatScreen> {
                         color: p.text)),
               ),
               const SizedBox(width: 10),
-              Text(amount,
+              if (r.total > 0)
+                Text(amount,
                   style: TextStyle(
                       fontSize: 16.5,
                       height: 1.25,
@@ -682,6 +727,24 @@ class _BizChatScreenState extends State<BizChatScreen> {
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: 14, color: p.textSoft)),
+            ),
+          if (e.dueAt != null && !r.isClosed)
+            Padding(
+              padding: const EdgeInsets.only(top: 7),
+              child: Row(
+                children: [
+                  Icon(Icons.schedule,
+                      size: 15, color: late ? p.moneyOut : p.textSoft),
+                  const SizedBox(width: 5),
+                  Flexible(
+                    child: Text(
+                        _tr('biz_due_at', [bizDate(e.dueAt!, time: true)]),
+                        style: TextStyle(
+                            fontSize: 13,
+                            color: late ? p.moneyOut : p.textSoft)),
+                  ),
+                ],
+              ),
             ),
           const SizedBox(height: 7),
           Row(
@@ -704,83 +767,100 @@ class _BizChatScreenState extends State<BizChatScreen> {
     );
   }
 
-  Widget _composer(BizSettings s) {
-    final typed = _text.text.trim().isNotEmpty;
-    return DecoratedBox(
-      decoration:
-          BoxDecoration(border: Border(top: BorderSide(color: p.divider))),
-      child: SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
-          child: Column(
-            children: [
-              if (s.buttons.isNotEmpty) ...[
-                Row(
-                  children: [
-                    for (final k in const [bizSale, bizOrder, bizExpense])
-                      if (s.buttons.contains(k))
-                        Expanded(
-                          child: Padding(
-                            padding: EdgeInsets.only(
-                                left: k == s.buttons.first ? 0 : 4,
-                                right: k == s.buttons.last ? 0 : 4),
-                            child: BizButton(
-                                label: _tr('biz_$k'),
-                                p: p,
-                                icon: bizIcon(k),
-                                primary: false,
-                                onTap: () => _form(k)),
-                          ),
-                        ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-              ],
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  IconButton(
-                    tooltip: _tr('photo_take'),
-                    onPressed: _snapReceipt,
-                    icon: Icon(Icons.photo_camera_outlined, color: p.textSoft),
-                  ),
-                  Expanded(
-                    child: TextField(
-                      controller: _text,
-                      minLines: 1,
-                      maxLines: 5,
-                      textCapitalization: TextCapitalization.sentences,
-                      style: TextStyle(fontSize: 15, color: p.text),
-                      decoration: bizInput(p,
-                          hint: _tr(
-                              _listening ? 'ai_listening' : 'biz_quick_hint')),
-                      onChanged: (_) => setState(() {}),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  IconButton.filled(
-                    style: IconButton.styleFrom(
-                        backgroundColor: _listening ? p.moneyOut : p.accent,
-                        foregroundColor: Colors.white,
-                        minimumSize: const Size(46, 46)),
-                    tooltip: _tr(typed && !_listening ? 'send' : 'ai_listening'),
-                    onPressed: _listening
-                        ? _stopListening
-                        : typed
-                            ? _send
-                            : _listen,
-                    icon: Icon(_listening
-                        ? Icons.stop
-                        : typed
-                            ? Icons.send
-                            : Icons.mic_none),
-                  ),
-                ],
-              ),
-            ],
+  Widget _composer() => DecoratedBox(
+        decoration: BoxDecoration(
+            color: p.bgList, border: Border(top: BorderSide(color: p.divider))),
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(4, 6, 6, 8),
+            child: _voice == _Voice.idle ? _input() : _voiceBar(),
           ),
         ),
+      );
+
+  Widget _input() {
+    final typed = _text.text.trim().isNotEmpty;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        IconButton(
+          tooltip: _tr('photo_take'),
+          onPressed: _snap,
+          icon: Icon(Icons.photo_camera_outlined, color: p.textSoft),
+        ),
+        Expanded(
+          child: TextField(
+            controller: _text,
+            minLines: 1,
+            maxLines: 5,
+            textCapitalization: TextCapitalization.sentences,
+            style: TextStyle(fontSize: 15, color: p.text),
+            decoration: bizInput(p, hint: _tr('biz_order_hint')),
+            onChanged: (_) => setState(() {}),
+          ),
+        ),
+        const SizedBox(width: 6),
+        IconButton.filled(
+          style: IconButton.styleFrom(
+              backgroundColor: p.accent,
+              foregroundColor: Colors.white,
+              minimumSize: const Size(46, 46)),
+          tooltip: _tr(typed ? 'biz_new_order' : 'biz_dictate'),
+          onPressed: typed ? _send : _startVoice,
+          icon: Icon(typed ? Icons.send : Icons.mic),
+        ),
+      ],
+    );
+  }
+
+  Widget _voiceBar() {
+    final recording = _voice == _Voice.record;
+    final pct = _progress == null ? '' : ' ${(_progress! * 100).round()}%';
+    final label = switch (_voice) {
+      _Voice.record => '${_tr('ai_listening')}  '
+          '${_recSec ~/ 60}:${(_recSec % 60).toString().padLeft(2, '0')}',
+      _Voice.download => '${_tr('biz_ai_loading')}$pct',
+      _ => '${_tr('ai_transcribing')}$pct',
+    };
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 48),
+      child: Row(
+        children: [
+          if (recording)
+            IconButton(
+              tooltip: _tr('cancel'),
+              onPressed: () => _stopVoice(cancel: true),
+              icon: Icon(Icons.close, color: p.textSoft),
+            )
+          else
+            Padding(
+              padding: const EdgeInsets.all(14),
+              child: SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(
+                    strokeWidth: 2.5, value: _progress, color: p.accent),
+              ),
+            ),
+          if (recording) ...[
+            Icon(Icons.mic, size: 20, color: p.moneyOut),
+            const SizedBox(width: 8),
+          ],
+          Expanded(
+              child:
+                  Text(label, style: TextStyle(fontSize: 15, color: p.text))),
+          if (recording)
+            IconButton.filled(
+              style: IconButton.styleFrom(
+                  backgroundColor: p.accent,
+                  foregroundColor: Colors.white,
+                  minimumSize: const Size(46, 46)),
+              tooltip: _tr('todo_done'),
+              onPressed: _stopVoice,
+              icon: const Icon(Icons.check),
+            ),
+        ],
       ),
     );
   }

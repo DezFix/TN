@@ -70,36 +70,6 @@ class _BizSettingsScreenState extends State<BizSettingsScreen> {
     await _apply(() => _s.statuses = res);
   }
 
-  Future<void> _buttons() async {
-    final tr = _m.tr;
-    final p = _m.p;
-    final on = {..._s.buttons};
-    await bizSheet<void>(
-      context,
-      p,
-      (_) => StatefulBuilder(
-        builder: (_, set) => Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            bizSheetTitle(tr('biz_buttons'), p),
-            const SizedBox(height: 6),
-            for (final k in const [bizSale, bizOrder, bizExpense])
-              _Switch(
-                label: tr('biz_$k'),
-                p: p,
-                value: on.contains(k),
-                onChanged: (v) => set(() => v ? on.add(k) : on.remove(k)),
-              ),
-          ],
-        ),
-      ),
-    );
-    await _apply(() => _s.buttons = [
-          for (final k in const [bizSale, bizOrder, bizExpense])
-            if (on.contains(k)) k,
-        ]);
-  }
-
   @override
   Widget build(BuildContext context) {
     final p = _m.p;
@@ -174,11 +144,6 @@ class _BizSettingsScreenState extends State<BizSettingsScreen> {
               s.methodsOf(tr).join(', '),
               () => _names(
                   tr('biz_methods'), s.methodsOf(tr), (v) => s.methods = v)),
-          row(
-              tr('biz_categories'),
-              s.categoriesOf(tr).join(', '),
-              () => _names(tr('biz_categories'), s.categoriesOf(tr),
-                  (v) => s.categories = v)),
           _Switch(
               label: tr('biz_show_totals'),
               p: p,
@@ -224,12 +189,6 @@ class _BizSettingsScreenState extends State<BizSettingsScreen> {
             if (v != null) await _apply(() => s.remindDays = v);
           }),
           section('biz_rec_and_receipt'),
-          row(
-              tr('biz_buttons'),
-              s.buttons.isEmpty
-                  ? tr('biz_off')
-                  : s.buttons.map((k) => tr('biz_$k')).join(', '),
-              _buttons),
           row(
               tr('biz_header'),
               s.header.isEmpty

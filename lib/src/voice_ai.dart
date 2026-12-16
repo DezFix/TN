@@ -30,25 +30,78 @@ class VoiceAi {
   static Future<bool> isModelReady() async {
     try {
       final path = await _controller.getPath(WhisperModel.base);
-      return File(path).existsSync();
+      return _complete(File(path));
     } catch (_) {
       return false;
     }
   }
 
+  /// The base model is ~148 MB; anything much smaller is a broken download
+  /// (an error page, a file cut off halfway) and must be fetched again.
+  static bool _complete(File f) =>
+      f.existsSync() && f.lengthSync() > 100 * 1024 * 1024;
+
+  static Future<bool>? _download;
+  static final _listeners = <void Function(double)>{};
+
+  /// Streams the model to disk: it used to be collected in memory first.
+  static Future<bool> _fetch(String path) async {
+    final part = File('$path.part');
+    final client = HttpClient();
+    try {
+      final res =
+          await (await client.getUrl(WhisperModel.base.modelUri)).close();
+      if (res.statusCode != 200) return false;
+      await part.parent.create(recursive: true);
+      final out = part.openWrite();
+      var got = 0;
+      try {
+        await out.addStream(res.map((chunk) {
+          got += chunk.length;
+          if (res.contentLength > 0) {
+            for (final l in _listeners.toList()) {
+              l(got / res.contentLength);
+            }
+          }
+          return chunk;
+        }));
+      } finally {
+        await out.close();
+      }
+      if (res.contentLength > 0 && got != res.contentLength) return false;
+      if (!_complete(part)) return false;
+      final old = File(path);
+      if (old.existsSync()) await old.delete();
+      await part.rename(path);
+      return true;
+    } finally {
+      client.close(force: true);
+      if (part.existsSync()) {
+        try {
+          await part.delete();
+        } catch (_) {}
+      }
+    }
+  }
+
   /// Проверяет и при необходимости качает модель base (~150MB, точнее tiny). Первый раз сеть, далее офлайн.
-  static Future<bool> ensureModelDownloaded() async {
+  static Future<bool> ensureModelDownloaded(
+      {void Function(double progress)? onProgress}) async {
+    if (onProgress != null) _listeners.add(onProgress);
     try {
       final path = await _controller.getPath(WhisperModel.base);
-      if (File(path).existsSync()) return true;
+      if (_complete(File(path))) return true;
       debugPrint('VoiceAi: downloading whisper base model...');
-      await _controller.downloadModel(WhisperModel.base);
-      final ok = File(path).existsSync();
+      // Two chats asking at once share one download.
+      final ok = await (_download ??=
+          _fetch(path).whenComplete(() => _download = null));
       debugPrint('VoiceAi: model download ${ok ? "ok" : "failed"} -> $path');
       return ok;
     } catch (e) {
       debugPrint('VoiceAi ensureModel error: $e');
       return false;
+    } finally {
+      if (onProgress != null) _listeners.remove(onProgress);
     }
   }
 
@@ -58,6 +111,7 @@ class VoiceAi {
     String audioPath, {
     required String appLang,
     void Function(int progress)? onProgress,
+    bool detectLanguage = true,
   }) async {
     final file = File(audioPath);
     if (!await file.exists()) {
@@ -73,8 +127,9 @@ class VoiceAi {
       }
       // 2) Транскрибация (base точнее tiny, авто-детект языка — uk/en/ru/de/es/fr)
       // Используем 'auto' чтобы понимать любой язык, а не только язык приложения
-      const lang = 'auto';
-      debugPrint('VoiceAi: transcribe $audioPath lang=$lang (auto) base');
+      // Короткую фразу автоопределение путает: там берём язык приложения.
+      final lang = detectLanguage ? 'auto' : whisperLangFor(appLang);
+      debugPrint('VoiceAi: transcribe $audioPath lang=$lang base');
       final res = await _controller.transcribe(
         model: WhisperModel.base,
         audioPath: audioPath,

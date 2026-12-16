@@ -949,6 +949,13 @@ class _ChatScreenState extends State<_NotesChatScreen> {
         if (!mounted) return;
         setState(() => _dictationText = text);
       },
+      onError: () {
+        // Nothing heard, or no offline language pack: do not sit in
+        // "listening" for ever. Text already recognised stays on screen.
+        if (!mounted || !_dictating || _dictationText.trim().isNotEmpty) return;
+        setState(() => _dictating = false);
+        _toast(widget.model.tr('transcribe_failed'));
+      },
     );
     if (!started && mounted) {
       setState(() => _dictating = false);

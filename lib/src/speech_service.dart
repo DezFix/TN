@@ -8,6 +8,7 @@ class SpeechService {
   static final SpeechToText _stt = SpeechToText();
   static bool _initialized = false;
   static bool _available = false;
+  static void Function()? _onError;
 
   static bool get isAvailable => _available;
   static bool get isListening => _stt.isListening;
@@ -34,7 +35,7 @@ class SpeechService {
     if (_initialized) return _available;
     try {
       _available = await _stt.initialize(
-        onError: (_) {},
+        onError: (_) => _onError?.call(),
         onStatus: (_) {},
       );
       // Only success is remembered: after a refused microphone permission
@@ -51,11 +52,13 @@ class SpeechService {
   static Future<bool> startListening({
     required String localeId,
     required void Function(String text, bool isFinal) onResult,
+    void Function()? onError,
     Duration listenFor = const Duration(seconds: 30),
     Duration pauseFor = const Duration(seconds: 3),
   }) async {
     final ok = await init();
     if (!ok) return false;
+    _onError = onError;
     try {
       // onDevice:true — форсируем офлайн-распознавание, где поддерживается.
       return await _stt.listen(
