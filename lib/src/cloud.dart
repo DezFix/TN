@@ -84,35 +84,40 @@ class NextcloudClient {
       final res = await _send('PROPFIND', Uri.parse('$_base/$_dir/'),
           headers: {..._headers, 'Depth': '1'});
       if (res.statusCode != 207) return [];
-      final doc = XmlDocument.parse(utf8.decode(res.bodyBytes));
-      final names = <(DateTime, String)>[];
-      for (final node in doc.findAllElements('response')) {
-        final href = node
-                .findAllElements('href')
-                .firstOrNull
-                ?.innerText ??
-            '';
-        if (!href.contains('.zip') || !href.contains('tn-backup')) continue;
-        final modified = node
-                .findAllElements('getlastmodified')
-                .firstOrNull
-                ?.innerText ??
-            '';
-        DateTime when;
-        try {
-          when = HttpDate.parse(modified);
-        } catch (_) {
-          when = DateTime.fromMillisecondsSinceEpoch(0);
-        }
-        final name = Uri.decodeComponent(
-            href.split('/').where((s) => s.isNotEmpty).last);
-        names.add((when, name));
-      }
-      names.sort((a, b) => a.$1.compareTo(b.$1));
-      return names.map((n) => n.$2).toList();
+      return parseBackupListing(utf8.decode(res.bodyBytes));
     } catch (_) {
       return [];
     }
+  }
+
+  /// Backup names from a WebDAV PROPFIND answer, oldest first. Servers are
+  /// free to pick any namespace prefix (Nextcloud answers `<d:response>`),
+  /// so elements are matched by local name.
+  static List<String> parseBackupListing(String xml) {
+    final doc = XmlDocument.parse(xml);
+    String textOf(XmlElement node, String name) =>
+        node.findAllElements(name, namespace: '*').firstOrNull?.innerText ??
+        '';
+    final names = <(DateTime, String)>[];
+    for (final node in doc.findAllElements('response', namespace: '*')) {
+      final href = textOf(node, 'href');
+      if (!href.contains('.zip') || !href.contains('tn-backup')) continue;
+      DateTime when;
+      try {
+        when = HttpDate.parse(textOf(node, 'getlastmodified'));
+      } catch (_) {
+        when = DateTime.fromMillisecondsSinceEpoch(0);
+      }
+      final name = Uri.decodeComponent(
+          href.split('/').where((s) => s.isNotEmpty).last);
+      names.add((when, name));
+    }
+    // Same-second uploads: the file name carries the timestamp too.
+    names.sort((a, b) {
+      final byDate = a.$1.compareTo(b.$1);
+      return byDate != 0 ? byDate : a.$2.compareTo(b.$2);
+    });
+    return names.map((n) => n.$2).toList();
   }
 
   /// Downloads [name] from the TN folder; null on failure.

@@ -314,6 +314,7 @@ class _TNState extends State<TN> with WidgetsBindingObserver {
     }
     model.state.entries.add(entry);
     await model.save();
+    await model.rescheduleAlarms();
     if (!ctx.mounted) return;
     ScaffoldMessenger.of(ctx).showSnackBar(
       SnackBar(
@@ -604,13 +605,15 @@ class _TNState extends State<TN> with WidgetsBindingObserver {
       ];
       final deletingIds = deleting.map((e) => e.id).toSet();
       for (final e in deleting) {
-        try {
-          await MediaStore().removeIfUnreferenced(
-                e.media,
-                model.state.entries,
-                ignoredIds: deletingIds,
-              );
-        } catch (_) {}
+        for (final name in e.mediaFiles) {
+          try {
+            await MediaStore().removeIfUnreferenced(
+                  name,
+                  model.state.entries,
+                  ignoredIds: deletingIds,
+                );
+          } catch (_) {}
+        }
       }
       for (final chat in expired) {
         for (final r in model.state.reminders.toList()) {

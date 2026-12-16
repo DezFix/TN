@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as img;
@@ -7,6 +8,23 @@ import 'package:path_provider/path_provider.dart';
 import 'app_log.dart';
 import 'models.dart';
 
+/// Size a photo is stored at. Proportions never change: the longer side is
+/// capped at 1600 px, but very long pictures (receipts, scrolling
+/// screenshots) keep a short side of up to 800 px so the text stays readable.
+(int, int) storedImageSize(int width, int height) {
+  final long = math.max(width, height);
+  final short = math.min(width, height);
+  if (long <= 1600) return (width, height);
+  var scale = 1600 / long;
+  if (short * scale < 800) {
+    scale = math.max(scale, math.min(math.min(1.0, 800 / short), 8000 / long));
+  }
+  return (
+    math.max(1, (width * scale).round()),
+    math.max(1, (height * scale).round()),
+  );
+}
+
 /// Top-level function for [compute]: decode, resize, and JPEG-encode an image
 /// off the main thread so the UI stays responsive during send.
 Uint8List _processImage(Uint8List args) {
@@ -14,12 +32,10 @@ Uint8List _processImage(Uint8List args) {
   final decoded = img.decodeImage(bytes);
   if (decoded == null) return bytes; // fallback: return original
   var image = decoded;
-  const maxDim = 1600;
-  if (image.width > maxDim || image.height > maxDim) {
+  final (w, h) = storedImageSize(image.width, image.height);
+  if (w != image.width || h != image.height) {
     image = img.copyResize(image,
-        width: image.width > maxDim ? maxDim : null,
-        height: image.height > maxDim ? maxDim : null,
-        interpolation: img.Interpolation.cubic);
+        width: w, height: h, interpolation: img.Interpolation.cubic);
   }
   return Uint8List.fromList(img.encodeJpg(image, quality: 82));
 }
@@ -101,7 +117,7 @@ class MediaStore {
   }) async {
     if (mediaName == null || mediaName.isEmpty) return;
     if (entries.any((entry) =>
-        !ignoredIds.contains(entry.id) && entry.media == mediaName)) {
+        !ignoredIds.contains(entry.id) && entry.mediaFiles.contains(mediaName))) {
       return;
     }
     await remove(mediaName);

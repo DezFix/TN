@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../src/app_model.dart';
+import '../src/biz.dart';
+import '../src/biz_widgets.dart';
 import '../src/models.dart';
 import '../src/theme.dart';
 import '../src/widgets.dart';
@@ -21,6 +23,11 @@ class _ChatEditScreenState extends State<ChatEditScreen> {
   late String _color;
   late String _kind;
   late AutoCollect _ac;
+
+  // New business chat: what it starts with.
+  late String _currency = widget.model.state.bizDefaults.currency ??
+      currencyForLang(widget.model.state.lang);
+  bool _salesOnly = false;
 
   bool get _editing => widget.chat != null;
 
@@ -61,7 +68,13 @@ class _ChatEditScreenState extends State<ChatEditScreen> {
       ..color = _color
       ..kind = _kind
       ..rssUrl = rss.isEmpty ? null : rss
-      ..autoCollect = (_ac.enabled && _kind != 'kanban' && _kind != 'rss') ? _ac : null;
+      ..autoCollect = (_ac.enabled && _kind != 'kanban' && _kind != 'rss' && _kind != 'biz') ? _ac : null;
+    if (_kind == 'biz' && result.biz == null) {
+      final s = widget.model.state.bizDefaults.forNewChat(widget.model.state.lang);
+      s.currency = _currency;
+      if (_salesOnly) s.buttons = const [bizSale, bizExpense];
+      result.biz = s;
+    }
     if (_kind == 'kanban') {
       result.ensureBoard(tr);
     }
@@ -120,7 +133,10 @@ class _ChatEditScreenState extends State<ChatEditScreen> {
               spacing: 6,
               runSpacing: 6,
               children: [
-                for (final k in chatKinds)
+                // Business records live only in a business chat, so an
+                // existing chat cannot be turned into or out of one.
+                for (final k in chatKinds.where((k) =>
+                    !_editing || (k.$1 == 'biz') == (widget.chat!.isBiz)))
                   GestureDetector(
                     onTap: () {
                       HapticFeedback.selectionClick();
@@ -139,7 +155,64 @@ class _ChatEditScreenState extends State<ChatEditScreen> {
                   ),
               ],
             ),
-            if (_kind != 'rss' && _kind != 'kanban') ...[
+            if (_kind == 'biz' && !_editing) ...[
+              _sectionLabel(tr('biz_template'), p),
+              for (final (only, title, hint) in const [
+                (false, 'biz_tpl_repair', 'biz_tpl_repair_hint'),
+                (true, 'biz_tpl_sales', 'biz_tpl_sales_hint'),
+              ])
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 7),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () => setState(() => _salesOnly = only),
+                    child: Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                            color: _salesOnly == only ? p.accent : p.divider,
+                            width: 1.5),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                              _salesOnly == only
+                                  ? Icons.radio_button_checked
+                                  : Icons.radio_button_off,
+                              color: _salesOnly == only ? p.link : p.textFaint),
+                          const SizedBox(width: 11),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(tr(title),
+                                    style: TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w600,
+                                        color: p.text)),
+                                Text(tr(hint),
+                                    style: TextStyle(
+                                        fontSize: 13, color: p.textSoft)),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              _sectionLabel(tr('biz_currency'), p),
+              BizChips(children: [
+                for (final c in bizCurrencies)
+                  BizChip(
+                      label: '${bizSymbol(c)} ${tr('biz_cur_$c')}',
+                      p: p,
+                      selected: _currency == c,
+                      onTap: () => setState(() => _currency = c)),
+              ]),
+            ],
+            if (_kind != 'rss' && _kind != 'kanban' && _kind != 'biz') ...[
               _sectionLabel(tr('ac_title'), p),
               Material(
                 color: p.bgChat,

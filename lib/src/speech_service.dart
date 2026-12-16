@@ -37,10 +37,11 @@ class SpeechService {
         onError: (_) {},
         onStatus: (_) {},
       );
-      _initialized = true;
+      // Only success is remembered: after a refused microphone permission
+      // (or a busy engine) the next tap must ask again.
+      _initialized = _available;
     } catch (_) {
       _available = false;
-      _initialized = true;
     }
     return _available;
   }

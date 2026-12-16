@@ -1,5 +1,7 @@
 ﻿import 'dart:math';
 
+import 'biz.dart';
+
 const storageKey = 'tn-notes-data-v1';
 const mediaDirName = 'tn_media';
 
@@ -39,6 +41,7 @@ const chatKinds = [
   ('rss', '📡'),
   ('tasks', '✅'),
   ('kanban', '🗂️'),
+  ('biz', '💼'),
 ];
 
 /// One kanban column (tab inside a kanban chat).
@@ -120,6 +123,7 @@ class Chat {
     this.p2pRoomId,
     this.p2pRole,
     this.board,
+    this.biz,
     int? createdAt,
     this.order = 0,
   }) : createdAt = createdAt ?? createdAtFromId(id);
@@ -154,7 +158,11 @@ class Chat {
   /// at display time via [effectiveBoard] — keeps old backups working.
   List<BoardColumn>? board;
 
+  /// Options of a business chat.
+  BizSettings? biz;
+
   bool get isTrashed => deletedAt != null;
+  bool get isBiz => kind == 'biz';
   bool get isKanban => kind == 'kanban';
 
   /// Columns to show. Pass the translator: tr('board_idea') etc.
@@ -192,6 +200,9 @@ class Chat {
             ?.whereType<Map<String, dynamic>>()
             .map(BoardColumn.fromJson)
             .toList(),
+        biz: j['biz'] is Map<String, dynamic>
+            ? BizSettings.fromJson(j['biz'] as Map<String, dynamic>)
+            : null,
         createdAt: (j['createdAt'] as num?)?.toInt(),
         order: (j['order'] as num?)?.toInt() ?? 0,
       );
@@ -215,6 +226,7 @@ class Chat {
         if (autoCollect != null) 'autoCollect': autoCollect!.toJson(),
         if (board != null && board!.isNotEmpty)
           'board': board!.map((b) => b.toJson()).toList(),
+        if (biz != null) 'biz': biz!.toJson(),
         'createdAt': createdAt,
         if (order != 0) 'order': order,
       };
@@ -394,6 +406,7 @@ class Entry {
     int? updatedAt,
     this.pinned = false,
     this.boardId,
+    this.biz,
   }) : updatedAt = updatedAt ?? DateTime.now().millisecondsSinceEpoch;
 
   final String id;
@@ -420,6 +433,19 @@ class Entry {
   int updatedAt; // millis of last local change (for sync merge)
   bool pinned; // pinned entries float to the top of the chat
   String? boardId; // kanban column id; null = first column
+
+  /// Sale, order or expense of a business chat (type 'biz').
+  BizRecord? biz;
+
+  /// Every file in the media folder that belongs to this entry.
+  List<String> get mediaFiles => [
+        if (media != null && media!.isNotEmpty) media!,
+        ...?biz?.photos,
+      ];
+
+  /// Notes and tasks, plus the caption of a photo, a video or a document.
+  bool get isTextEditable =>
+      const {'text', 'todo', 'image', 'doc', 'video'}.contains(type);
 
   bool get isEdited => editedAt != null;
 
@@ -476,6 +502,9 @@ class Entry {
         updatedAt: (j['updatedAt'] as num?)?.toInt(),
         pinned: j['pinned'] as bool? ?? false,
         boardId: j['boardId'] as String?,
+        biz: j['biz'] is Map<String, dynamic>
+            ? BizRecord.fromJson(j['biz'] as Map<String, dynamic>)
+            : null,
         items: (j['items'] as List?)
             ?.map((e) => TodoItem.fromJson(e as Map<String, dynamic>))
             .toList(),
@@ -502,6 +531,7 @@ class Entry {
         'updatedAt': updatedAt,
         if (pinned) 'pinned': pinned,
         if (boardId != null) 'boardId': boardId,
+        if (biz != null) 'biz': biz!.toJson(),
       };
 }
 

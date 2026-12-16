@@ -89,13 +89,15 @@ class TnDayWidgetProvider : AppWidgetProvider() {
             val names = HashMap<String, String>()
             val chatIds = HashSet<String>()
             val trashedChatIds = HashSet<String>()
+            val locks = TnLocks.read(prefs)
             data.optJSONArray("chats")?.let { chats ->
                 for (i in 0 until chats.length()) {
                     val c = chats.getJSONObject(i)
                     val id = c.optString("id")
                     chatIds.add(id)
                     names[id] = c.optString("name", "")
-                    if (c.has("deletedAt") && !c.isNull("deletedAt")) {
+                    // Locked chats never show their tasks on the home screen.
+                    if ((c.has("deletedAt") && !c.isNull("deletedAt")) || locks.isLocked(c)) {
                         trashedChatIds.add(id)
                     }
                 }

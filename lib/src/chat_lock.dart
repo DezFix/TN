@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Per-chat / per-folder lock. The data itself stays in SharedPreferences:
@@ -7,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 class ChatLock {
   static const _keyChats = 'tn-locked-chats';
   static const _keyFolders = 'tn-locked-folders';
+  static const widgetKey = 'tn-locked-ids';
 
   static Set<String> _chats = {};
   static Set<String> _folders = {};
@@ -19,6 +22,7 @@ class ChatLock {
       _chats = (prefs.getStringList(_keyChats) ?? const []).toSet();
       _folders = (prefs.getStringList(_keyFolders) ?? const []).toSet();
     } catch (_) {}
+    await _mirrorForWidgets();
   }
 
   static bool isChatLocked(String chatId) => _chats.contains(chatId);
@@ -28,6 +32,39 @@ class ChatLock {
 
   static bool isLocked(String chatId, String? folderId) =>
       isChatLocked(chatId) || isFolderLocked(folderId);
+
+  /// True when the content must not be shown outside the chat itself (list
+  /// preview, search, calendar, tags): locked and not opened in this run.
+  static bool isHidden(String chatId, String? folderId) =>
+      isLocked(chatId, folderId) && !isSessionUnlocked(chatId, folderId);
+
+  /// Lock check for the headless notification isolate, where [init] never
+  /// ran and the in-memory sets are empty.
+  static Future<bool> isLockedInPrefs(String chatId, String? folderId) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final chats = prefs.getStringList(_keyChats) ?? const [];
+      final folders = prefs.getStringList(_keyFolders) ?? const [];
+      return chats.contains(chatId) ||
+          (folderId != null && folders.contains(folderId));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// The home-screen widgets read this copy natively: a plain JSON string
+  /// instead of the plugin's encoded string list.
+  static Future<void> _mirrorForWidgets() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final json = jsonEncode({
+        'chats': _chats.toList(),
+        'folders': _folders.toList(),
+      });
+      if (prefs.getString(widgetKey) == json) return;
+      await prefs.setString(widgetKey, json);
+    } catch (_) {}
+  }
 
   static bool isSessionUnlocked(String chatId, String? folderId) =>
       _session.contains(chatId) ||
@@ -49,6 +86,7 @@ class ChatLock {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setStringList(_keyChats, _chats.toList());
     } catch (_) {}
+    await _mirrorForWidgets();
   }
 
   static Future<void> setFolder(String folderId, bool locked) async {
@@ -62,6 +100,7 @@ class ChatLock {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setStringList(_keyFolders, _folders.toList());
     } catch (_) {}
+    await _mirrorForWidgets();
   }
 
   /// Folder ids that are currently locked (for settings/tests).
@@ -80,5 +119,6 @@ class ChatLock {
       await prefs.remove(_keyChats);
       await prefs.remove(_keyFolders);
     } catch (_) {}
+    await _mirrorForWidgets();
   }
 }

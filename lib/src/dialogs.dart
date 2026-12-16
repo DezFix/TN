@@ -333,8 +333,11 @@ Future<EntryAction?> showEntryCtxPopup(
 }) {
   final p = model.p;
   final tr = model.tr;
-  final canEdit = !readOnly && (entry.type == 'text' || entry.type == 'todo');
   final isImage = entry.type == 'image';
+  // Photos and files: the caption is editable.
+  final canEdit = !readOnly && entry.isTextEditable;
+  final canCopy = entry.type == 'todo' || entry.text.trim().isNotEmpty;
+  final hasFile = entry.media != null && entry.type != 'text';
   final showSchedule =
       !readOnly && (chatKind == 'tasks' || chatKind == 'kanban');
   final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
@@ -409,7 +412,7 @@ Future<EntryAction?> showEntryCtxPopup(
           ],
         ),
       ),
-      if (canEdit)
+      if (canCopy)
         PopupMenuItem(
           value: EntryAction.copy,
           child: Row(
@@ -427,7 +430,10 @@ Future<EntryAction?> showEntryCtxPopup(
             children: [
               Icon(Icons.edit, size: 18, color: p.textSoft),
               const SizedBox(width: 10),
-              Text(tr('edit'), style: TextStyle(color: p.text)),
+              Text(
+                tr(entry.media != null ? 'edit_caption' : 'edit'),
+                style: TextStyle(color: p.text),
+              ),
             ],
           ),
         ),
@@ -449,13 +455,19 @@ Future<EntryAction?> showEntryCtxPopup(
             Icon(Icons.share, size: 18, color: p.accent),
             const SizedBox(width: 10),
             Text(
-              tr(isImage ? 'share_photo' : 'share_text'),
+              tr(
+                isImage
+                    ? 'share_photo'
+                    : hasFile
+                    ? 'share'
+                    : 'share_text',
+              ),
               style: TextStyle(color: p.text),
             ),
           ],
         ),
       ),
-      if (isImage)
+      if (hasFile)
         PopupMenuItem(
           value: EntryAction.download,
           child: Row(
@@ -811,7 +823,7 @@ Future<Chat?> showForwardDialog(
       ),
       children: [
         for (final c in model.state.chats.where(
-          (c) => !c.isTrashed && c.kind != 'rss',
+          (c) => !c.isTrashed && c.kind != 'rss' && !c.isBiz,
         ))
           SimpleDialogOption(
             onPressed: () => Navigator.pop(ctx, c),
@@ -1862,6 +1874,7 @@ Future<SchedulePick?> showScheduleSheet(
   int? initialMonthDay,
   int initialPriority = 0,
   bool showPriority = false,
+  bool allowNoDate = false,
 }) {
   final p = model.p;
   final tr = model.tr;
@@ -2166,6 +2179,24 @@ Future<SchedulePick?> showScheduleSheet(
               Row(
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
+                  if (allowNoDate)
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton(
+                          onPressed: () => Navigator.pop(
+                            ctx,
+                            SchedulePick(priority: priority),
+                          ),
+                          child: Text(
+                            tr('sched_no_date'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: p.accent),
+                          ),
+                        ),
+                      ),
+                    ),
                   TextButton(
                     onPressed: () => Navigator.pop(ctx),
                     child: Text(

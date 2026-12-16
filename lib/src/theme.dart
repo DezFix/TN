@@ -94,16 +94,17 @@ abstract class TNTypography {
 
 const lightPalette = Palette(
   name: 'light',
-  accent: Color(0xFF2AABEE),
-  accentDk: Color(0xFF1E96D6),
+  // Text on these colours keeps a contrast of at least 4.5 : 1.
+  accent: Color(0xFF1570AD),
+  accentDk: Color(0xFF0F5C90),
   bg: Color(0xFFFFFFFF),
   bgList: Color(0xFFFFFFFF),
   bgChat: Color(0xFFEDF2F5),
   bubbleOwn: Color(0xFFE4F3FF),
   bubbleBorder: Color(0xFFD3EAFB),
   text: Color(0xFF0F1721),
-  textSoft: Color(0xFF7C8A97),
-  textFaint: Color(0xFFA9B4BE),
+  textSoft: Color(0xFF4F5D69),
+  textFaint: Color(0xFF62707D),
   divider: Color(0xFFE6E9EC),
   danger: Color(0xFFE05353),
   rowActive: Color(0xFFF5F7F9),
@@ -115,7 +116,7 @@ const lightPalette = Palette(
 
 const darkPalette = Palette(
   name: 'dark',
-  accent: Color(0xFF4EA4F6),
+  accent: Color(0xFF3F8FDD),
   accentDk: Color(0xFF71B8F8),
   bg: Color(0xFF1C232C),
   bgList: Color(0xFF1C232C),
@@ -123,8 +124,8 @@ const darkPalette = Palette(
   bubbleOwn: Color(0xFF2F4A63),
   bubbleBorder: Color(0xFF3A5772),
   text: Color(0xFFEDF1F5),
-  textSoft: Color(0xFFA2ACB6),
-  textFaint: Color(0xFF717B85),
+  textSoft: Color(0xFFBCC6CF),
+  textFaint: Color(0xFFA9B4BF),
   divider: Color(0xFF323B46),
   danger: Color(0xFFF07575),
   rowActive: Color(0xFF28313C),

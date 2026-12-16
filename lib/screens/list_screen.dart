@@ -5,10 +5,12 @@ import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../src/app_model.dart';
+import '../src/chat_lock.dart';
 import '../src/dialogs.dart';
 import '../src/folder_tabs.dart';
 import '../src/models.dart';
 import '../src/reminders.dart';
+import '../src/share_service.dart';
 import '../src/support_banner.dart';
 import '../src/theme.dart';
 import '../src/widgets.dart';
@@ -62,6 +64,44 @@ class _ListScreenState extends State<ListScreen> {
     _loadFolderTabs();
     _loadDrafts();
     _loadSupportBanner();
+    if (widget.model.state.damaged) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _showDamaged());
+    }
+  }
+
+  /// Part of the database could not be read at startup: say so and offer the
+  /// untouched original instead of quietly showing fewer notes.
+  Future<void> _showDamaged() async {
+    final state = widget.model.state;
+    if (!mounted || !state.damaged) return;
+    state.damaged = false;
+    final p = widget.model.p;
+    final tr = widget.model.tr;
+    final copy = state.damagedCopy;
+    final share = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: p.modalBg,
+        title: Text(tr('damaged_title'), style: TextStyle(color: p.text)),
+        content: Text(tr('damaged_body'), style: TextStyle(color: p.textSoft)),
+        actions: [
+          if (copy != null)
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(tr('damaged_share')),
+            ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(tr('close')),
+          ),
+        ],
+      ),
+    );
+    if (share == true && copy != null) {
+      try {
+        await ShareService.shareFile(copy);
+      } catch (_) {}
+    }
   }
 
   Future<void> _loadSupportBanner() async {
@@ -293,7 +333,18 @@ class _ListScreenState extends State<ListScreen> {
 
     final body = _q.isEmpty ? _buildChats(model, p, tr) : _buildSearchResults(model, p, tr);
 
-    return Scaffold(
+    // Back leaves the selection / search first, and only then the app.
+    return PopScope(
+      canPop: !_selecting && _q.isEmpty,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (_selecting) {
+          setState(() => _sel.clear());
+        } else {
+          _clearSearch();
+        }
+      },
+      child: Scaffold(
       backgroundColor: p.bgList,
       body: SafeArea(
         child: Column(
@@ -329,6 +380,14 @@ class _ListScreenState extends State<ListScreen> {
                         hintText: tr('search_hint'),
                         hintStyle: TextStyle(color: p.textFaint, fontSize: 14),
                         prefixIcon: Icon(Icons.search_rounded, color: p.textFaint, size: 20),
+                        suffixIcon: _q.isEmpty
+                            ? null
+                            : IconButton(
+                                icon: Icon(Icons.close_rounded,
+                                    color: p.textSoft, size: 20),
+                                tooltip: tr('close'),
+                                onPressed: _clearSearch,
+                              ),
                         filled: true,
                         fillColor: p.bgChat,
                         isDense: true,
@@ -401,8 +460,22 @@ class _ListScreenState extends State<ListScreen> {
           ),
         ),
       ),
+      ),
     );
   }
+
+  void _clearSearch() {
+    _search.clear();
+    FocusScope.of(context).unfocus();
+    setState(() => _q = '');
+  }
+
+  bool _matchesFolder(Chat c) => switch (_folderFilter) {
+        null => true,
+        'smart_tasks' => c.kind == 'tasks' || c.kind == 'kanban',
+        'smart_notes' => c.kind == 'note',
+        _ => c.folderId == _folderFilter,
+      };
 
   Widget _buildChats(AppModel model, Palette p, String Function(String, [List<String>?]) tr) {
     if (model.state.chats.isEmpty) {
@@ -418,15 +491,9 @@ class _ListScreenState extends State<ListScreen> {
 
     final active = model.state.chats.where((c) => !c.archived && !c.isTrashed).toList();
 
-    bool isSmartMatch(Chat c) {
-      if (_folderFilter == 'smart_tasks') return c.kind == 'tasks' || c.kind == 'kanban';
-      if (_folderFilter == 'smart_notes') return c.kind == 'note';
-      return c.folderId == _folderFilter;
-    }
-
     final archived = model.state.chats
         .where((c) => c.archived && !c.isTrashed)
-        .where((c) => _folderFilter == null || isSmartMatch(c))
+        .where((c) => _matchesFolder(c))
         .toList()
       ..sort((a, b) {
         if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
@@ -436,7 +503,7 @@ class _ListScreenState extends State<ListScreen> {
     final lastByChat = _lastEntryByChat(model);
 
     final visible = active
-        .where((c) => _folderFilter == null || isSmartMatch(c))
+        .where((c) => _matchesFolder(c))
         .toList()
       ..sort((a, b) => _compareChats(a, b, lastByChat));
 
@@ -530,19 +597,24 @@ class _ListScreenState extends State<ListScreen> {
       String Function(String, [List<String>?]) tr, Chat chat,
       {required Map<String, Entry> lastByChat}) {
     final last = lastByChat[chat.id];
+    final time = last == null ? '' : fmtListTime(last.ts, tr);
+    if (ChatLock.isHidden(chat.id, chat.folderId)) {
+      return _buildChatRow(chat, p, tr,
+          preview: tr('chat_locked_preview'), time: time);
+    }
     final draft = _drafts[chat.id];
     if (draft != null && draft.isNotEmpty) {
       // Show draft inline, Telegram-style, in accent color.
       final short = draft.length > 40 ? '${draft.substring(0, 40)}…' : draft;
       return _buildChatRow(chat, p, tr,
           preview: '${tr('draft')}: $short',
-          time: last == null ? '' : fmtTime(last.ts),
+          time: time,
           isDraft: true);
     }
     final prio = last == null ? 0 : entryPriority(last);
     return _buildChatRow(chat, p, tr,
         preview: last == null ? tr('no_entries') : entryPreview(last, tr),
-        time: last == null ? '' : fmtTime(last.ts),
+        time: time,
         previewColor: prio > 0 ? p.priority(prio) : null);
   }
 
@@ -584,7 +656,7 @@ class _ListScreenState extends State<ListScreen> {
                     children: [
                       Text('${tr('archive')} · $count',
                           style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: p.text)),
-                      Text(_showArchive ? tr('tap_to_edit') : tr('archive'),
+                      Text(tr(_showArchive ? 'archive_hide' : 'archive_show'),
                           style: TextStyle(fontSize: 11, color: p.textFaint)),
                     ],
                   ),
@@ -719,8 +791,14 @@ class _ListScreenState extends State<ListScreen> {
     final allArchived =
         model.state.chats.any((c) => _sel.contains(c.id) && !c.archived) ==
             false;
-    final allIds = model.state.chats.where((c) => !c.isTrashed).map((c) => c.id).toSet();
-    final allSelected = _sel.length == allIds.length && allIds.isNotEmpty;
+    // Only what is on screen: archived chats and other folders used to be
+    // selected too, and were deleted along with the visible ones.
+    final allIds = model.state.chats
+        .where((c) =>
+            !c.isTrashed && _matchesFolder(c) && (!c.archived || _showArchive))
+        .map((c) => c.id)
+        .toSet();
+    final allSelected = allIds.isNotEmpty && _sel.containsAll(allIds);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
       decoration: BoxDecoration(
@@ -1007,7 +1085,9 @@ class _ListScreenState extends State<ListScreen> {
                           builder: (_) => TagsScreen(model: model),
                         ),
                       );
-                      if (q != null && mounted) setState(() => _q = q);
+                      if (q == null || !mounted) return;
+                      _search.text = q;
+                      setState(() => _q = q.toLowerCase());
                     },
                   ),
                 ],
@@ -1076,7 +1156,10 @@ class _ListScreenState extends State<ListScreen> {
       if (!c.isTrashed && c.name.toLowerCase().contains(q)) matchedChats.add(c);
     }
     for (final e in model.state.searchEntries(q)) {
-      if (!matchedEntries.any((x) => x.id == e.id) && !(model.state.chatById(e.chatId)?.isTrashed ?? false)) matchedEntries.add(e);
+      final chat = model.state.chatById(e.chatId);
+      if (chat == null || chat.isTrashed) continue;
+      if (ChatLock.isHidden(chat.id, chat.folderId)) continue;
+      matchedEntries.add(e);
     }
 
     if (matchedChats.isEmpty && matchedEntries.isEmpty) {
@@ -1086,7 +1169,7 @@ class _ListScreenState extends State<ListScreen> {
         title: tr('no_search_results', [q]).replaceAll('«', '').replaceAll('»', ''),
         subtitle: tr('nothing_found'),
         actionLabel: tr('close'),
-        onAction: () => setState(() { _q = ''; _search.clear(); }),
+        onAction: _clearSearch,
       );
     }
 

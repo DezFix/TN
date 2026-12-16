@@ -6,6 +6,7 @@ import 'package:window_manager/window_manager.dart';
 
 import 'app_model.dart';
 import 'banner.dart';
+import 'chat_lock.dart';
 import 'models.dart';
 import '../screens/chat_screen.dart';
 import 'sound.dart';
@@ -46,6 +47,7 @@ List<DueItem> collectDue({
   required List<Entry> entries,
   required bool Function(String chatId) chatTrashed,
   bool Function(String chatId)? chatNotificationsEnabled,
+  bool Function(String chatId)? chatLocked,
   required String Function(String chatId) chatNameOf,
   required String Function(String, [List<String>?]) tr,
   required int now,
@@ -78,7 +80,9 @@ List<DueItem> collectDue({
         chatId: r.chatId,
         when: r.when,
         title: tr('remind_title', [chatNameOf(r.chatId)]),
-        body: owner != null ? entryNotifBody(owner, tr) : tr('remind_body'),
+        body: owner != null && !(chatLocked?.call(r.chatId) ?? false)
+            ? entryNotifBody(owner, tr)
+            : tr('remind_body'),
       ),
     );
   }
@@ -98,7 +102,9 @@ List<DueItem> collectDue({
         chatId: e.chatId,
         when: e.dueAt!,
         title: tr('remind_title', [chatNameOf(e.chatId)]),
-        body: entryNotifBody(e, tr),
+        body: (chatLocked?.call(e.chatId) ?? false)
+            ? tr('remind_body')
+            : entryNotifBody(e, tr),
       ),
     );
   }
@@ -118,6 +124,7 @@ class ReminderEngine {
   GlobalKey<NavigatorState>? _navKey;
   Timer? _timer;
   final Set<String> _fired = {};
+  int? _lastDay;
 
   bool get running => _timer != null;
 
@@ -135,6 +142,16 @@ class ReminderEngine {
     if (model == null) return;
     final now = DateTime.now().millisecondsSinceEpoch;
 
+    // TN sits in the tray for days and is never "resumed": open the new
+    // day's recurring tasks when the date changes.
+    final today = DateTime.now().day;
+    final newDay = _lastDay != null && _lastDay != today;
+    _lastDay = today;
+    if (newDay && model.rolloverRecurring() > 0) {
+      await model.save();
+      model.refresh();
+    }
+
     // Stale items older than the window are marked seen without firing.
     final floor = now - _missedWindowMs;
     for (final r in model.state.reminders) {
@@ -150,6 +167,8 @@ class ReminderEngine {
       chatTrashed: (id) => model.state.chatById(id)?.isTrashed ?? true,
       chatNotificationsEnabled: (id) =>
           model.state.chatById(id)?.notificationsEnabled ?? false,
+      chatLocked: (id) =>
+          ChatLock.isLocked(id, model.state.chatById(id)?.folderId),
       chatNameOf: (id) => model.state.chatById(id)?.name ?? 'TN',
       tr: model.tr,
       now: now,

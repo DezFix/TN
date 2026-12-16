@@ -52,13 +52,15 @@ class _TrashScreenState extends State<TrashScreen> {
     final deleting = model.state.ownEntriesFor(chat.id);
     final deletingIds = deleting.map((e) => e.id).toSet();
     for (final e in deleting) {
-      try {
-        await MediaStore().removeIfUnreferenced(
-              e.media,
-              model.state.entries,
-              ignoredIds: deletingIds,
-            );
-      } catch (_) {}
+      for (final name in e.mediaFiles) {
+        try {
+          await MediaStore().removeIfUnreferenced(
+                name,
+                model.state.entries,
+                ignoredIds: deletingIds,
+              );
+        } catch (_) {}
+      }
     }
     for (final r in model.state.reminders.toList()) {
       if (r.chatId == chat.id) model.state.reminders.remove(r);
@@ -79,13 +81,15 @@ class _TrashScreenState extends State<TrashScreen> {
     ];
     final deletingIds = deleting.map((e) => e.id).toSet();
     for (final e in deleting) {
-      try {
-        await MediaStore().removeIfUnreferenced(
-              e.media,
-              model.state.entries,
-              ignoredIds: deletingIds,
-            );
-      } catch (_) {}
+      for (final name in e.mediaFiles) {
+        try {
+          await MediaStore().removeIfUnreferenced(
+                name,
+                model.state.entries,
+                ignoredIds: deletingIds,
+              );
+        } catch (_) {}
+      }
     }
     for (final chat in trashed) {
       for (final r in model.state.reminders.toList()) {

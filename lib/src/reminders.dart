@@ -10,6 +10,7 @@ import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
 import 'app_log.dart';
+import 'chat_lock.dart';
 import 'i18n.dart';
 import 'models.dart';
 import 'widget_bridge.dart';
@@ -74,6 +75,9 @@ Future<void> notificationBackgroundHandler(NotificationResponse details) async {
 Future<bool> completeEntryFromJson(String id) async {
   try {
     final prefs = await SharedPreferences.getInstance();
+    // The background engine lives on between taps and keeps its own cache:
+    // without a reload an old copy was edited and written over newer notes.
+    await prefs.reload();
     final raw = prefs.getString(storageKey);
     if (raw == null || raw.isEmpty) return false;
     final data = jsonDecode(raw) as Map<String, dynamic>;
@@ -92,6 +96,8 @@ Future<bool> completeEntryFromJson(String id) async {
             (it as Map<String, dynamic>)['done'] = true;
           }
         }
+        // Business order: "done" only silences its pick-up reminder.
+        if (e['type'] == 'biz') e['dueAt'] = null;
         e['updatedAt'] = DateTime.now().millisecondsSinceEpoch;
         // Overdue occurrence of a recurring task: close it AND open the
         // fresh one (same calendar-day semantics as the midnight rollover),
@@ -192,6 +198,9 @@ Future<bool> handleSnoozeResponse(NotificationResponse details) async {
   if (when == null) return false;
   try {
     final prefs = await SharedPreferences.getInstance();
+    // The background engine lives on between taps and keeps its own cache:
+    // without a reload an old copy was edited and written over newer notes.
+    await prefs.reload();
     final raw = prefs.getString(storageKey);
     if (raw == null || raw.isEmpty) return false;
     final data = jsonDecode(raw) as Map<String, dynamic>;
@@ -296,17 +305,23 @@ Future<void> _armFromJson(
     // no text and no buttons was the old behavior.
     final tr = makeTranslator((data['lang'] as String?) ?? 'ru');
     var title = 'TN';
+    var locked = false;
     final chats = data['chats'] as List?;
     if (chats != null && chatId != null) {
       for (final c in chats) {
         if (c is Map && c['id'] == chatId) {
           final n = c['name'];
           if (n is String && n.isNotEmpty) title = n;
+          final folderId = c['folderId'];
+          locked = await ChatLock.isLockedInPrefs(
+            chatId,
+            folderId is String ? folderId : null,
+          );
           break;
         }
       }
     }
-    final text = (body != null && body.trim().isNotEmpty)
+    final text = (!locked && body != null && body.trim().isNotEmpty)
         ? body.trim()
         : tr('remind_body');
     final exact =

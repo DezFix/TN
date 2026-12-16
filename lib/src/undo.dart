@@ -24,10 +24,10 @@ class UndoService {
     if (deletable.isEmpty) return false;
     final ids = deletable.map((e) => e.id).toSet();
     for (final e in deletable) {
-      final shared = model.state.entries.any((other) =>
-          !ids.contains(other.id) && other.media == e.media);
-      if (!shared) {
-        await MediaStore().softRemove(e.media);
+      for (final name in e.mediaFiles) {
+        final shared = model.state.entries.any((other) =>
+            !ids.contains(other.id) && other.mediaFiles.contains(name));
+        if (!shared) await MediaStore().softRemove(name);
       }
       try {
         await RemindersService.instance.cancelById(stableHash(e.id));
@@ -48,7 +48,9 @@ class UndoService {
     for (final e in entries) {
       // Skip if an identical entry reappeared meanwhile (widget/sync).
       if (model.state.entries.any((x) => x.id == e.id)) continue;
-      await MediaStore().restore(e.media);
+      for (final name in e.mediaFiles) {
+        await MediaStore().restore(name);
+      }
       model.state.unmarkDeleted([e.id]);
       e.updatedAt = DateTime.now().millisecondsSinceEpoch;
       model.state.entries.add(e);

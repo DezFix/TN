@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../src/app_model.dart';
+import '../src/chat_lock.dart';
 import '../src/state.dart';
 
 /// All hashtags across every non-trashed chat with entry counts.
@@ -12,7 +13,10 @@ class TagsScreen extends StatelessWidget {
 
   /// tag -> entry count, sorted by count then name. Pure helper, tested.
   static Map<String, int> collectTags(AppState state) {
-    final trashed = state.chats.where((c) => c.isTrashed).map((c) => c.id).toSet();
+    final trashed = state.chats
+        .where((c) => c.isTrashed || ChatLock.isHidden(c.id, c.folderId))
+        .map((c) => c.id)
+        .toSet();
     final counts = <String, int>{};
     for (final e in state.entries) {
       if (trashed.contains(e.chatId)) continue;

@@ -433,7 +433,7 @@ class TnKanbanWidgetProvider : AppWidgetProvider() {
             } catch (_: Exception) {
                 return KbSnapshot(emptyList(), emptyList())
             }
-            val chats = parseChats(context, data, lang)
+            val chats = parseChats(context, data, lang, TnLocks.read(prefs))
             if (chats.isEmpty()) return KbSnapshot(emptyList(), emptyList())
             val selectedId = selectedChatId(prefs)
             val board = chats[selectedId] ?: chats.values.firstOrNull()
@@ -544,6 +544,7 @@ class TnKanbanWidgetProvider : AppWidgetProvider() {
             context: Context,
             data: JSONObject,
             lang: String,
+            locks: TnLocks,
         ): LinkedHashMap<String, KbChat> {
             val result = LinkedHashMap<String, KbChat>()
             val chats = data.optJSONArray("chats") ?: return result
@@ -552,6 +553,7 @@ class TnKanbanWidgetProvider : AppWidgetProvider() {
                 val id = stringValue(chat, "id").trim()
                 val kind = stringValue(chat, "kind").trim()
                 if (id.isEmpty() || !kind.equals("kanban", ignoreCase = true) || isDeleted(chat)) continue
+                if (locks.isLocked(chat)) continue
                 val columns = ArrayList<KbColumnDef>()
                 val board = chat.optJSONArray("board")
                 if (board != null) {

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../src/app_model.dart';
+import '../src/chat_lock.dart';
 import '../src/models.dart';
 import '../src/theme.dart';
 import 'chat_screen.dart';
@@ -30,7 +31,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
   List<Entry> _entries() {
     final chats = {
       for (final c in widget.model.state.chats)
-        if (!c.isTrashed) c.id: c,
+        if (!c.isTrashed && !ChatLock.isHidden(c.id, c.folderId)) c.id: c,
     };
     return widget.model.state.entries
         .where((e) => chats.containsKey(e.chatId))

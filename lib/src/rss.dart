@@ -37,7 +37,9 @@ class RssService {
           .get(Uri.parse(url))
           .timeout(const Duration(seconds: 10));
       if (res.statusCode != 200) return;
-      final doc = XmlDocument.parse(res.body);
+      final doc = XmlDocument.parse(
+        decodeFeed(res.bodyBytes, res.headers['content-type']),
+      );
       final items = _parseItems(doc);
       if (items.isEmpty) return;
       final prefs = await SharedPreferences.getInstance();
@@ -57,10 +59,11 @@ class RssService {
             : it.title;
         if (seen.contains(id)) continue;
         seen.add(id);
+        final desc = plainText(it.desc);
         final text =
-            it.title +
+            plainText(it.title) +
             (it.link.isNotEmpty ? '\n${it.link}' : '') +
-            (it.desc.isNotEmpty ? '\n\n${it.desc}' : '');
+            (desc.isNotEmpty ? '\n\n$desc' : '');
         String? mediaName;
         String mediaType = 'text';
         if (it.imageUrl != null && it.imageUrl!.isNotEmpty) {
@@ -205,6 +208,76 @@ class RssService {
       if (changed) await state.save();
     } catch (_) {}
   }
+
+  static const _cp1251High =
+      'ЂЃ‚ѓ„…†‡€‰Љ‹ЊЌЋЏђ‘’“”•–—\u0098™љ›њќћџ\u00a0ЎўЈ¤Ґ¦§Ё©Є«¬\u00ad®Ї°±Ііґµ¶·ё№є»јЅѕї';
+
+  /// Feed text by its declared charset (HTTP header, then the XML prolog).
+  /// Without one UTF-8 is assumed, as XML requires: the http package falls
+  /// back to latin-1, which turned Cyrillic feeds into gibberish.
+  @visibleForTesting
+  static String decodeFeed(List<int> bytes, String? contentType) {
+    final header = RegExp(
+      r'charset\s*=\s*"?([\w\-]+)',
+      caseSensitive: false,
+    ).firstMatch(contentType ?? '')?.group(1);
+    final prolog = RegExp(
+      r'''<\?xml[^>]*encoding\s*=\s*["']([\w\-]+)''',
+      caseSensitive: false,
+    ).firstMatch(latin1.decode(bytes.take(200).toList()))?.group(1);
+    final charset = (header ?? prolog ?? 'utf-8').toLowerCase();
+    if (charset == 'windows-1251' || charset == 'cp1251') {
+      return String.fromCharCodes([
+        for (final b in bytes)
+          if (b < 0x80)
+            b
+          else if (b < 0xC0)
+            _cp1251High.codeUnitAt(b - 0x80)
+          else
+            0x410 + b - 0xC0,
+      ]);
+    }
+    if (charset == 'iso-8859-1' || charset == 'latin1') {
+      return latin1.decode(bytes);
+    }
+    final text = utf8.decode(bytes, allowMalformed: true);
+    return text.startsWith('﻿') ? text.substring(1) : text;
+  }
+
+  static const _entities = {
+    'nbsp': ' ', 'amp': '&', 'lt': '<', 'gt': '>', 'quot': '"', 'apos': "'",
+    'laquo': '«', 'raquo': '»', 'mdash': '—', 'ndash': '–', 'hellip': '…',
+    'ldquo': '“', 'rdquo': '”', 'lsquo': '‘', 'rsquo': '’', 'copy': '©',
+  };
+
+  /// Descriptions are usually HTML; the chat shows plain text.
+  @visibleForTesting
+  static String plainText(String html) => html
+      .replaceAll(
+        RegExp(r'<(script|style)\b.*?</\1>', caseSensitive: false, dotAll: true),
+        '',
+      )
+      .replaceAll(
+        RegExp(r'<br\s*/?>|</(p|div|li|h[1-6]|tr)>', caseSensitive: false),
+        '\n',
+      )
+      .replaceAll(RegExp(r'<[a-zA-Z/!][^>]*>'), '')
+      .replaceAllMapped(RegExp(r'&(#x?[0-9a-fA-F]+|\w+);'), (m) {
+        final name = m.group(1)!;
+        if (!name.startsWith('#')) return _entities[name] ?? m.group(0)!;
+        final hex = name.startsWith('#x');
+        final code = int.tryParse(
+          name.substring(hex ? 2 : 1),
+          radix: hex ? 16 : 10,
+        );
+        return code == null || code <= 0 || code > 0x10FFFF
+            ? m.group(0)!
+            : String.fromCharCode(code);
+      })
+      .replaceAll(RegExp(r'[ \t]+'), ' ')
+      .replaceAll(RegExp(r' ?\n ?'), '\n')
+      .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+      .trim();
 
   static List<_RssItem> _parseItems(XmlDocument doc) {
     final out = <_RssItem>[];

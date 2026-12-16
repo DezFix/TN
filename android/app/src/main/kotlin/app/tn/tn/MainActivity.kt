@@ -56,6 +56,9 @@ object PendingOpenChat {
     }
 }
 
+/** Request code of the Downloads permission (Android 9 and older). */
+private const val STORAGE_REQUEST = 7301
+
 object PendingShortcut {
     @Volatile
     var action: String? = null
@@ -286,22 +289,45 @@ class MainActivity : FlutterFragmentActivity() {
                 when (call.method) {
                     "saveToDownloads" -> {
                         val name = call.argument<String>("name")
-                        val bytes = call.argument<ByteArray>("bytes")
+                        val path = call.argument<String>("path")
                         val keepMax = call.argument<Int>("keepMax") ?: 3
-                        if (name == null || bytes == null) {
-                            result.error("BAD_ARGS", "name and bytes are required", null)
+                        if (name == null || path == null) {
+                            result.error("BAD_ARGS", "name and path are required", null)
                             return@setMethodCallHandler
                         }
-                        try {
-                            val saved = saveToDownloads(name, bytes)
-                            if (saved == null) {
-                                result.error("UNSUPPORTED", "MediaStore requires Android 10+", null)
+                        withStoragePermission { allowed ->
+                            if (!allowed) {
+                                result.error("NO_PERMISSION", "storage permission denied", null)
                             } else {
-                                pruneDownloads(keepMax)
-                                result.success(saved)
+                                saveInBackground(result) {
+                                    val saved = File(path).inputStream().use {
+                                        writeToDownloads(name, "application/zip", it)
+                                    }
+                                    pruneDownloads(keepMax)
+                                    saved
+                                }
                             }
-                        } catch (e: Exception) {
-                            result.error("SAVE_FAILED", e.message ?: "save failed", null)
+                        }
+                    }
+                    // Any attachment, streamed from app storage (no size limit).
+                    "copyToDownloads" -> {
+                        val name = call.argument<String>("name")
+                        val path = call.argument<String>("path")
+                        if (name == null || path == null) {
+                            result.error("BAD_ARGS", "name and path are required", null)
+                            return@setMethodCallHandler
+                        }
+                        withStoragePermission { allowed ->
+                            if (!allowed) {
+                                // The Dart side falls back to the app folder.
+                                result.success(null)
+                            } else {
+                                saveInBackground(result) {
+                                    File(path).inputStream().use {
+                                        writeToDownloads(name, mimeOf(name), it)
+                                    }
+                                }
+                            }
                         }
                     }
                     else -> result.notImplemented()
@@ -391,20 +417,96 @@ class MainActivity : FlutterFragmentActivity() {
     /** Writes a backup zip into the public Downloads collection.
      *  shortcut: Android 10+ only (MediaStore Downloads); add a
      *  WRITE_EXTERNAL_STORAGE runtime request if Android 9 support is needed. */
-    private fun saveToDownloads(name: String, bytes: ByteArray): String? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+    private var storageCallback: ((Boolean) -> Unit)? = null
+
+    /** Android 9 and older need a permission to write into public Downloads. */
+    private fun withStoragePermission(then: (Boolean) -> Unit) {
+        val perm = android.Manifest.permission.WRITE_EXTERNAL_STORAGE
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ||
+            androidx.core.content.ContextCompat.checkSelfPermission(this, perm) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            then(true)
+            return
+        }
+        if (storageCallback != null) {
+            then(false)
+            return
+        }
+        storageCallback = then
+        androidx.core.app.ActivityCompat.requestPermissions(this, arrayOf(perm), STORAGE_REQUEST)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != STORAGE_REQUEST) return
+        val cb = storageCallback
+        storageCallback = null
+        cb?.invoke(
+            grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED,
+        )
+    }
+
+    private fun saveInBackground(result: MethodChannel.Result, save: () -> String) {
+        Thread {
+            try {
+                val saved = save()
+                runOnUiThread { result.success(saved) }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    result.error("SAVE_FAILED", e.message ?: "save failed", null)
+                }
+            }
+        }.start()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun publicDownloads(): File =
+        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+
+    /** Before Android 10 there is no Downloads collection: write the file itself. */
+    private fun writeLegacy(name: String, mime: String, input: java.io.InputStream): String {
+        val dir = publicDownloads().apply { mkdirs() }
+        val ext = name.substringAfterLast('.', "").let { if (it.isEmpty()) "" else ".$it" }
+        val stem = name.removeSuffix(ext)
+        var file = File(dir, name)
+        var n = 1
+        while (file.exists()) file = File(dir, "$stem (${n++})$ext")
+        try {
+            file.outputStream().use { input.copyTo(it) }
+        } catch (e: Exception) {
+            file.delete()
+            throw e
+        }
+        android.media.MediaScannerConnection.scanFile(
+            this, arrayOf(file.absolutePath), arrayOf(mime), null,
+        )
+        return "Download/${file.name}"
+    }
+
+    private fun mimeOf(name: String): String =
+        android.webkit.MimeTypeMap.getSingleton()
+            .getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
+            ?: "application/octet-stream"
+
+    private fun writeToDownloads(name: String, mime: String, input: java.io.InputStream): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return writeLegacy(name, mime, input)
         val resolver = contentResolver
         val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-            put(MediaStore.MediaColumns.MIME_TYPE, "application/zip")
+            put(MediaStore.MediaColumns.MIME_TYPE, mime)
             put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
         val uri = resolver.insert(collection, values)
             ?: throw java.io.IOException("MediaStore insert failed")
         try {
-            resolver.openOutputStream(uri)?.use { it.write(bytes) }
+            resolver.openOutputStream(uri)?.use { input.copyTo(it) }
                 ?: throw java.io.IOException("no output stream for $uri")
         } catch (e: Exception) {
             resolver.delete(uri, null, null)
@@ -418,7 +520,14 @@ class MainActivity : FlutterFragmentActivity() {
 
     /** Keeps at most [keepMax] tn-backup zips in Downloads, newest first. */
     private fun pruneDownloads(keepMax: Int) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            publicDownloads()
+                .listFiles { f -> f.name.startsWith("tn-backup-") && f.name.endsWith(".zip") }
+                ?.sortedByDescending { it.lastModified() }
+                ?.drop(keepMax)
+                ?.forEach { it.delete() }
+            return
+        }
         try {
             val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
             val selection = MediaStore.MediaColumns.RELATIVE_PATH + " = ? AND " +

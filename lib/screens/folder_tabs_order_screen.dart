@@ -108,6 +108,7 @@ class _FolderTabsOrderScreenState extends State<FolderTabsOrderScreen> {
     );
     if (ok != true) return;
     widget.model.state.folders.removeWhere((f) => f.id == folder.id);
+    widget.model.state.markDeleted([folder.id]);
     for (final c in widget.model.state.chats) {
       if (c.folderId == folder.id) c.folderId = null;
     }
@@ -133,6 +134,7 @@ class _FolderTabsOrderScreenState extends State<FolderTabsOrderScreen> {
       folder.id,
       !ChatLock.isFolderLocked(folder.id),
     );
+    await widget.model.onLockChanged();
     if (mounted) setState(() {});
   }
 

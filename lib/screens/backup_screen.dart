@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../src/app_model.dart';
 import '../src/backup.dart';
+import '../src/safety_copy.dart';
 import '../src/backup_crypto.dart';
 import '../src/cloud.dart';
 import '../src/gdrive.dart';
@@ -65,7 +66,10 @@ class _BackupScreenState extends State<BackupScreen> {
     return tr(keys[idx]);
   }
 
+  bool _canUndoRestore = false;
+
   Future<void> _loadAccount() async {
+    unawaited(_checkUndoRestore());
     final c = await NextcloudClient.loadSaved();
     final g = await GoogleDriveClient.loadSaved();
     if (!mounted) return;
@@ -150,6 +154,20 @@ class _BackupScreenState extends State<BackupScreen> {
                     onPressed: _importLocal,
                   ),
                 ),
+                if (_canUndoRestore) ...[
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: TextButton.icon(
+                      icon: Icon(Icons.undo_rounded, size: 18, color: p.accent),
+                      label: Text(
+                        tr('restore_undo'),
+                        style: TextStyle(color: p.accent),
+                      ),
+                      onPressed: _undoRestore,
+                    ),
+                  ),
+                ],
                 Divider(height: 24, color: p.divider.withValues(alpha: 0.5)),
                 Row(
                   children: [
@@ -710,7 +728,8 @@ class _BackupScreenState extends State<BackupScreen> {
     widget.model.refresh();
     if (!mounted) return;
     setState(() => _gdBusy = false);
-    _toast(tr('backup_imported'));
+    unawaited(_checkUndoRestore());
+      _toast(tr('backup_imported'));
   }
 
   /// Pick any `tn-backup-*` file from Drive and merge it (newest first).
@@ -866,6 +885,65 @@ class _BackupScreenState extends State<BackupScreen> {
     return res?.trim();
   }
 
+  /// A restore from a file or Nextcloud replaces everything on the device.
+  Future<bool> _confirmReplace(String name) async {
+    if (!mounted) return false;
+    final state = widget.model.state;
+    if (state.chats.isEmpty && state.entries.isEmpty) return true;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: p.modalBg,
+        title: Text(
+          tr('restore_confirm_title'),
+          style: TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
+            color: p.text,
+          ),
+        ),
+        content: Text(
+          tr('restore_confirm_body', ['${state.entries.length}', name]),
+          style: TextStyle(color: p.textSoft, fontSize: 14, height: 1.4),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(tr('cancel'), style: TextStyle(color: p.textSoft)),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(
+              tr('restore_replace'),
+              style: TextStyle(color: p.danger),
+            ),
+          ),
+        ],
+      ),
+    );
+    return ok == true;
+  }
+
+  Future<void> _checkUndoRestore() async {
+    final copy = await SafetyCopy.latest(SafetyCopy.beforeRestore);
+    if (mounted) setState(() => _canUndoRestore = copy != null);
+  }
+
+  Future<void> _undoRestore() async {
+    try {
+      if (!await BackupService.undoRestore(widget.model.state)) return;
+      widget.model.tr = makeTranslator(widget.model.state.lang);
+      await widget.model.rescheduleAlarms();
+      WidgetBridge.refresh().catchError((_) {});
+      widget.model.refresh();
+      if (!mounted) return;
+      _toast(tr('restore_undone'));
+      setState(() {});
+    } catch (_) {
+      if (mounted) _toast(tr('backup_error'), error: true);
+    }
+  }
+
   Future<void> _importLocal() async {
     try {
       const groups = [
@@ -881,6 +959,7 @@ class _BackupScreenState extends State<BackupScreen> {
         password = await _promptPassword();
         if (password == null || password.isEmpty) return;
       }
+      if (!await _confirmReplace(f.name)) return;
       await BackupService.importFromBytes(
         bytes,
         f.name,
@@ -892,6 +971,7 @@ class _BackupScreenState extends State<BackupScreen> {
        WidgetBridge.refresh().catchError((_) {});
        widget.model.refresh();
        if (!mounted) return;
+      unawaited(_checkUndoRestore());
       _toast(tr('backup_imported'));
       setState(() {});
     } on BackupEncryptedException {
@@ -1165,6 +1245,10 @@ class _BackupScreenState extends State<BackupScreen> {
           return;
         }
       }
+      if (!await _confirmReplace(list.last)) {
+        if (mounted) setState(() => _ncBusy = false);
+        return;
+      }
       await BackupService.importFromBytes(
         bytes,
         list.last,
@@ -1177,6 +1261,7 @@ class _BackupScreenState extends State<BackupScreen> {
        widget.model.refresh();
        if (!mounted) return;
       setState(() => _ncBusy = false);
+      unawaited(_checkUndoRestore());
       _toast(tr('backup_imported'));
     } on BackupEncryptedException {
       if (!mounted) return;

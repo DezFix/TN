@@ -7,6 +7,7 @@ import 'chat_lock.dart';
 import 'i18n.dart';
 import 'models.dart';
 import 'reminders.dart';
+import 'safety_copy.dart';
 import 'state.dart';
 import 'theme.dart';
 
@@ -43,6 +44,10 @@ class AppModel extends ChangeNotifier {
     state.deleted
       ..clear()
       ..addAll(loaded.deleted);
+    state
+      ..bizDefaults = loaded.bizDefaults
+      ..damaged = loaded.damaged
+      ..damagedCopy = loaded.damagedCopy;
     _reloadLanguage();
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -83,7 +88,9 @@ class AppModel extends ChangeNotifier {
       await RemindersService.instance.schedule(
         r,
         tr('remind_title', [chat.name]),
-        owner != null ? entryNotifBody(owner, tr) : tr('remind_body'),
+        owner != null && !ChatLock.isLocked(chat.id, chat.folderId)
+            ? entryNotifBody(owner, tr)
+            : tr('remind_body'),
         actionLabels: [tr('notif_postpone'), tr('notif_done')],
       );
     }
@@ -98,10 +105,24 @@ class AppModel extends ChangeNotifier {
       await RemindersService.instance.schedule(
         Reminder(id: e.id, chatId: e.chatId, when: e.dueAt!),
         tr('remind_title', [chat.name]),
-        entryNotifBody(e, tr),
+        notifBodyFor(e, chat),
         actionLabels: [tr('notif_postpone'), tr('notif_done')],
       );
     }
+  }
+
+  /// Notification text of [e]; locked chats never show their content there.
+  String notifBodyFor(Entry e, Chat chat) =>
+      ChatLock.isLocked(chat.id, chat.folderId)
+          ? tr('remind_body')
+          : entryNotifBody(e, tr);
+
+  /// A chat or folder was locked/unlocked: rebuild alarms (their text) and
+  /// the home-screen widgets.
+  Future<void> onLockChanged() async {
+    await rescheduleAlarms();
+    WidgetBridge.refresh().catchError((_) {});
+    notifyListeners();
   }
 
   /// Shifts a due moment (custom reminder or todo deadline) into the future
@@ -169,7 +190,7 @@ class AppModel extends ChangeNotifier {
           .schedule(
         Reminder(id: e.id, chatId: e.chatId, when: e.dueAt!),
         tr('remind_title', [chat.name]),
-        entryNotifBody(e, tr),
+        notifBodyFor(e, chat),
         actionLabels: [tr('notif_postpone'), tr('notif_done')],
           )
           .catchError((_) => false);
@@ -197,6 +218,9 @@ class AppModel extends ChangeNotifier {
       final raw = prefs.getString(storageKey);
       if (raw == null || raw.isEmpty) return false;
       state.loadFromJson(raw);
+      if (state.skippedRecords > 0) {
+        await SafetyCopy.write(SafetyCopy.damaged, raw);
+      }
       _reloadLanguage();
       try {
         final prefs = await SharedPreferences.getInstance();
@@ -241,6 +265,21 @@ String fmtTime(int ts) {
   return '${two(dt.hour)}:${two(dt.minute)}';
 }
 
+/// Time column of the chat list: the clock for today, otherwise the date.
+String fmtListTime(int ts, String Function(String, [List<String>?]) tr) {
+  if (ts <= 0) return '';
+  final d = DateTime.fromMillisecondsSinceEpoch(ts).toLocal();
+  final now = DateTime.now();
+  final day = DateTime(d.year, d.month, d.day);
+  if (day == DateTime(now.year, now.month, now.day)) return fmtTime(ts);
+  if (day == DateTime(now.year, now.month, now.day - 1)) {
+    return tr('yesterday');
+  }
+  String two(int v) => v.toString().padLeft(2, '0');
+  final date = '${two(d.day)}.${two(d.month)}';
+  return d.year == now.year ? date : '$date.${two(d.year % 100)}';
+}
+
 String fmtDay(int ts, String Function(String, [List<String>?]) tr) {
   final dt = DateTime.fromMillisecondsSinceEpoch(ts).toLocal();
   final now = DateTime.now();
@@ -260,6 +299,8 @@ String entryPreview(Entry e, String Function(String, [List<String>?]) tr) {
   switch (e.type) {
     case 'text':
       return e.text.length > 60 ? e.text.substring(0, 60) : e.text;
+    case 'biz':
+      return e.text.split('\n').first;
     case 'image':
       return tr('photo');
     case 'audio':

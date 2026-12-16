@@ -3,7 +3,10 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app_log.dart';
+import 'biz.dart';
+import 'chat_lock.dart';
 import 'models.dart';
+import 'safety_copy.dart';
 
 class AppState {
   String theme = 'light';
@@ -13,6 +16,9 @@ class AppState {
   final List<Chat> chats = [];
   final List<Entry> entries = [];
   final List<Reminder> reminders = [];
+
+  /// Settings → Business notes: what a new business chat starts with.
+  BizSettings bizDefaults = BizSettings();
 
   /// Tombstones: id of a permanently deleted entry or chat -> deletion time.
   /// Travels with backups so a cloud merge can no longer resurrect notes
@@ -39,6 +45,14 @@ class AppState {
   /// silently losing data (e.g. disk full).
   Object? lastSaveError;
 
+  /// Records the last parse had to skip because they were malformed.
+  int skippedRecords = 0;
+
+  /// The stored database could not be read (fully or partly) at startup; the
+  /// untouched original is kept in [damagedCopy].
+  bool damaged = false;
+  String? damagedCopy;
+
   List<Entry> entriesFor(String chatId) {
     final own = ownEntriesFor(chatId);
     final rule = chatById(chatId)?.autoCollect;
@@ -47,9 +61,11 @@ class AppState {
       for (final c in chats) {
         if (c.id == chatId || c.isTrashed) continue;
         if (c.autoCollect?.enabled ?? false) continue;
+        if (ChatLock.isHidden(c.id, c.folderId)) continue;
         if (!rule.fromAllChats && c.folderId != rule.sourceFolderId) continue;
         for (final e in entries) {
           if (e.chatId != c.id || seen.contains(e.id)) continue;
+          if (e.biz != null) continue; // only its own chat can show it
           if (_matchesCollectRule(e, rule)) {
             own.add(e);
             seen.add(e.id);
@@ -132,24 +148,36 @@ class AppState {
     return out;
   }
 
+  /// Parses a record list one by one: a single malformed note must not take
+  /// the whole database down with it.
+  List<T> _parseRecords<T>(
+    Object? raw,
+    T Function(Map<String, dynamic>) parse,
+  ) {
+    if (raw == null) return [];
+    if (raw is! List) {
+      skippedRecords++;
+      return [];
+    }
+    final out = <T>[];
+    for (final item in raw) {
+      try {
+        out.add(parse(item as Map<String, dynamic>));
+      } catch (e, st) {
+        skippedRecords++;
+        AppLog.error('state.parse', e, st);
+      }
+    }
+    return out;
+  }
+
   void loadFromJson(String raw) {
     final data = jsonDecode(raw) as Map<String, dynamic>;
-    final loadedFolders = (data['folders'] as List? ?? const [])
-        .whereType<Map<String, dynamic>>()
-        .map(Folder.fromJson)
-        .toList();
-    final loadedChats = (data['chats'] as List? ?? const [])
-        .whereType<Map<String, dynamic>>()
-        .map(Chat.fromJson)
-        .toList();
-    final loadedEntries = (data['entries'] as List? ?? const [])
-        .whereType<Map<String, dynamic>>()
-        .map(Entry.fromJson)
-        .toList();
-    final loadedReminders = (data['reminders'] as List? ?? const [])
-        .whereType<Map<String, dynamic>>()
-        .map(Reminder.fromJson)
-        .toList();
+    skippedRecords = 0;
+    final loadedFolders = _parseRecords(data['folders'], Folder.fromJson);
+    final loadedChats = _parseRecords(data['chats'], Chat.fromJson);
+    final loadedEntries = _parseRecords(data['entries'], Entry.fromJson);
+    final loadedReminders = _parseRecords(data['reminders'], Reminder.fromJson);
     final loadedDeleted = _parseDeleted(data['deleted']);
 
     folders
@@ -173,12 +201,16 @@ class AppState {
     }
     stateUpdatedAt = (data['stateUpdatedAt'] as num?)?.toInt() ?? 0;
     if (data['lang'] is String) lang = data['lang'] as String;
+    if (data['biz'] is Map<String, dynamic>) {
+      bizDefaults = BizSettings.fromJson(data['biz'] as Map<String, dynamic>);
+    }
   }
 
   String toJson() => jsonEncode({
         'stateUpdatedAt': stateUpdatedAt,
         'theme': theme,
         'lang': lang,
+        'biz': bizDefaults.toJson(),
     'folders': folders.map((f) => f.toJson()).toList(),
     'chats': chats.map((c) => c.toJson()).toList(),
     'entries': entries.map((e) => e.toJson()).toList(),
@@ -198,12 +230,25 @@ class AppState {
 
   static Future<AppState> load() async {
     final state = AppState();
+    String? raw;
     try {
       final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(storageKey);
+      raw = prefs.getString(storageKey);
       if (raw != null && raw.isNotEmpty) state.loadFromJson(raw);
+      state.damaged = state.skippedRecords > 0;
     } catch (e, st) {
       AppLog.error('state.load', e, st);
+      state.damaged = true;
+    }
+    // The next save overwrites the stored text, so keep the original first.
+    if (state.damaged && raw != null && raw.isNotEmpty) {
+      state.damagedCopy = await SafetyCopy.write(SafetyCopy.damaged, raw);
+      if (state.damagedCopy == null) {
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString('$storageKey-damaged', raw);
+        } catch (_) {}
+      }
     }
     return state;
   }
@@ -234,6 +279,7 @@ class AppState {
   /// an older backup can no longer wipe recent notes. Local theme/lang win.
   void mergeFromJson(String raw) {
     final data = jsonDecode(raw) as Map<String, dynamic>;
+    skippedRecords = 0;
     final remoteStateUpdatedAt =
         (data['stateUpdatedAt'] as num?)?.toInt() ?? 0;
     final remoteMetadataIsStale = remoteStateUpdatedAt > 0 &&
@@ -249,11 +295,11 @@ class AppState {
         return t != null && t >= e.updatedAt;
       });
       chats.removeWhere((c) => deleted.containsKey(c.id));
+      folders.removeWhere((f) => deleted.containsKey(f.id));
     }
-    final remoteFolders = (data['folders'] as List? ?? const [])
-        .whereType<Map<String, dynamic>>()
-        .map(Folder.fromJson);
+    final remoteFolders = _parseRecords(data['folders'], Folder.fromJson);
     for (final f in remoteFolders) {
+      if (deleted.containsKey(f.id)) continue;
       final i = folders.indexWhere((x) => x.id == f.id);
       if (i < 0) {
         folders.add(f);
@@ -266,9 +312,7 @@ class AppState {
       }
     }
 
-    final remoteChats = (data['chats'] as List? ?? const [])
-        .whereType<Map<String, dynamic>>()
-        .map(Chat.fromJson);
+    final remoteChats = _parseRecords(data['chats'], Chat.fromJson);
     for (final c in remoteChats) {
       if (deleted.containsKey(c.id)) continue;
       final i = chats.indexWhere((x) => x.id == c.id);
@@ -283,14 +327,20 @@ class AppState {
           local.isTrashed && ((c.deletedAt ?? 0) <= (local.deletedAt ?? 0))
           ? local.deletedAt
           : (local.deletedAt ?? c.deletedAt);
+      // A device with an older app version drops the business options, and
+      // order numbers must never go back.
+      if (local.biz != null) {
+        c.biz ??= local.biz;
+        if (local.biz!.lastNumber > c.biz!.lastNumber) {
+          c.biz!.lastNumber = local.biz!.lastNumber;
+        }
+      }
       chats[i] = c
         ..pinned = c.pinned || local.pinned
         ..deletedAt = deletedAt;
     }
 
-    final remoteEntries = (data['entries'] as List? ?? const [])
-        .whereType<Map<String, dynamic>>()
-        .map(Entry.fromJson);
+    final remoteEntries = _parseRecords(data['entries'], Entry.fromJson);
     for (final e in remoteEntries) {
       final t = deleted[e.id];
       if (t != null && t >= e.updatedAt) continue;
@@ -302,13 +352,17 @@ class AppState {
       }
     }
 
-    final remoteReminders = (data['reminders'] as List? ?? const [])
-        .whereType<Map<String, dynamic>>()
-        .map(Reminder.fromJson);
+    final remoteReminders = _parseRecords(data['reminders'], Reminder.fromJson);
+    final now = DateTime.now().millisecondsSinceEpoch;
     for (final r in remoteReminders) {
+      // Already rang, or its chat is gone: nothing left to remind about.
+      if (r.when <= now || deleted.containsKey(r.chatId)) continue;
       if (!reminders.any((x) => x.id == r.id)) {
         reminders.add(r);
       }
+    }
+    for (final c in chats) {
+      if (deleted.containsKey(c.folderId)) c.folderId = null;
     }
     if (remoteStateUpdatedAt > stateUpdatedAt) {
       stateUpdatedAt = remoteStateUpdatedAt;

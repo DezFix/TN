@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../src/app_model.dart';
+import '../src/chat_lock.dart';
 import '../src/models.dart';
 import '../src/sound.dart';
 import '../src/state.dart';
@@ -20,7 +21,10 @@ class AgendaScreen extends StatefulWidget {
   /// Pure grouping used by tests: (dayStartMillis -> entries), overdue folded
   /// into today. Only undone todo entries of live chats are included.
   static Map<int, List<Entry>> groupByDay(AppState state, DateTime now) {
-    final trashed = state.chats.where((c) => c.isTrashed).map((c) => c.id).toSet();
+    final trashed = state.chats
+        .where((c) => c.isTrashed || ChatLock.isHidden(c.id, c.folderId))
+        .map((c) => c.id)
+        .toSet();
     final today = DateTime(now.year, now.month, now.day);
     final out = <int, List<Entry>>{};
     for (final e in state.entries) {
@@ -283,7 +287,12 @@ class _AgendaScreenState extends State<AgendaScreen> {
     final all = e.items ??= <TodoItem>[];
     final prevDone = {for (final i in all) i.id: i.done};
     final prevDue = e.dueAt;
-    toggleTodoCascade(all, it.id);
+    if (!toggleTodoCascade(all, it.id)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(widget.model.tr('finish_subtasks'))),
+      );
+      return;
+    }
     e.updatedAt = DateTime.now().millisecondsSinceEpoch;
     if (it.done) unawaited(Sounds.taskDone());
     await widget.model.save();

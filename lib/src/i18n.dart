@@ -1,4 +1,6 @@
 ﻿// ignore_for_file: unnecessary_string_escapes
+import 'biz_i18n.dart';
+
 const appLanguages = [
   ('ru', 'Русский'),
   ('en', 'English'),
@@ -10,6 +12,22 @@ const appLanguages = [
 
 const strings = <String, Map<String, String>>{
   'ru': {
+    'restore_confirm_title': 'Заменить все записи?',
+    'restore_confirm_body': 'Сейчас записей: {}. Их заменит копия «{}». Текущее состояние сохранится — его можно вернуть кнопкой «Отменить восстановление».',
+    'restore_replace': 'Заменить',
+    'restore_undo': 'Отменить восстановление',
+    'restore_undone': 'Прежние записи возвращены',
+    'damaged_title': 'Часть записей не прочиталась',
+    'damaged_body': 'Данные приложения повреждены. Исходный файл сохранён отдельно, ничего не стёрто. Отправьте его себе и восстановите записи из бэкапа.',
+    'damaged_share': 'Отправить копию',
+    'chat_locked_preview': '🔒 Чат закрыт',
+    'sched_no_date': 'Без срока',
+    'photo_take': 'Снять фото',
+    'archive_show': 'Показать чаты в архиве',
+    'archive_hide': 'Скрыть архив',
+    'finish_subtasks': 'Сначала завершите подзадачи',
+    'ai_speak_hint': 'Говорите — текст появится здесь',
+    'edit_caption': 'Изменить подпись',
     'app_title': 'Заметки',
     'settings': 'Настройки',
     'section_appearance': 'ОФОРМЛЕНИЕ',
@@ -457,6 +475,22 @@ const strings = <String, Map<String, String>>{
     'board_name_hint': 'Название колонки',
   },
   'en': {
+    'restore_confirm_title': 'Replace all notes?',
+    'restore_confirm_body': 'You have {} notes now. The copy “{}” will replace them. The current state is saved and can be brought back with “Undo restore”.',
+    'restore_replace': 'Replace',
+    'restore_undo': 'Undo restore',
+    'restore_undone': 'Previous notes are back',
+    'damaged_title': 'Some notes could not be read',
+    'damaged_body': 'The app data is damaged. The original file is kept separately, nothing was erased. Send it to yourself and restore your notes from a backup.',
+    'damaged_share': 'Send the copy',
+    'chat_locked_preview': '🔒 Chat is locked',
+    'sched_no_date': 'No date',
+    'photo_take': 'Take a photo',
+    'archive_show': 'Show archived chats',
+    'archive_hide': 'Hide the archive',
+    'finish_subtasks': 'Finish the subtasks first',
+    'ai_speak_hint': 'Speak — the text appears here',
+    'edit_caption': 'Edit caption',
     'app_title': 'Notes',
     'settings': 'Settings',
     'section_appearance': 'APPEARANCE',
@@ -896,6 +930,22 @@ const strings = <String, Map<String, String>>{
     'board_name_hint': 'Column name',
   },
   'uk': {
+    'restore_confirm_title': 'Замінити всі записи?',
+    'restore_confirm_body': 'Зараз записів: {}. Їх замінить копія «{}». Поточний стан збережеться — його можна повернути кнопкою «Скасувати відновлення».',
+    'restore_replace': 'Замінити',
+    'restore_undo': 'Скасувати відновлення',
+    'restore_undone': 'Попередні записи повернено',
+    'damaged_title': 'Частину записів не вдалося прочитати',
+    'damaged_body': 'Дані застосунку пошкоджено. Вихідний файл збережено окремо, нічого не стерто. Надішліть його собі та відновіть записи з резервної копії.',
+    'damaged_share': 'Надіслати копію',
+    'chat_locked_preview': '🔒 Чат закрито',
+    'sched_no_date': 'Без терміну',
+    'photo_take': 'Зробити фото',
+    'archive_show': 'Показати чати в архіві',
+    'archive_hide': 'Сховати архів',
+    'finish_subtasks': 'Спочатку завершіть підзадачі',
+    'ai_speak_hint': 'Говоріть — текст з’явиться тут',
+    'edit_caption': 'Змінити підпис',
     'app_title': 'Нотатки',
     'settings': 'Налаштування',
     'section_appearance': 'ОФОРМЛЕННЯ',
@@ -1343,6 +1393,22 @@ const strings = <String, Map<String, String>>{
     'board_name_hint': 'Назва колонки',
   },
   'de': {
+    'restore_confirm_title': 'Alle Notizen ersetzen?',
+    'restore_confirm_body': 'Aktuell {} Notizen. Die Kopie „{}“ ersetzt sie. Der jetzige Stand wird gesichert und lässt sich mit „Wiederherstellung rückgängig“ zurückholen.',
+    'restore_replace': 'Ersetzen',
+    'restore_undo': 'Wiederherstellung rückgängig',
+    'restore_undone': 'Vorherige Notizen sind zurück',
+    'damaged_title': 'Einige Notizen waren nicht lesbar',
+    'damaged_body': 'Die App-Daten sind beschädigt. Die Originaldatei wurde separat gesichert, nichts wurde gelöscht. Senden Sie sie sich selbst und stellen Sie die Notizen aus einer Sicherung wieder her.',
+    'damaged_share': 'Kopie senden',
+    'chat_locked_preview': '🔒 Chat ist gesperrt',
+    'sched_no_date': 'Ohne Termin',
+    'photo_take': 'Foto aufnehmen',
+    'archive_show': 'Archivierte Chats anzeigen',
+    'archive_hide': 'Archiv ausblenden',
+    'finish_subtasks': 'Zuerst die Unteraufgaben erledigen',
+    'ai_speak_hint': 'Sprechen Sie – der Text erscheint hier',
+    'edit_caption': 'Beschriftung ändern',
     'app_title': 'Notizen',
     'settings': 'Einstellungen',
     'section_appearance': 'DARSTELLUNG',
@@ -1784,6 +1850,22 @@ const strings = <String, Map<String, String>>{
   'month_2': 'Februar',
   },
   'es': {
+    'restore_confirm_title': '¿Reemplazar todas las notas?',
+    'restore_confirm_body': 'Ahora hay {} notas. La copia «{}» las reemplazará. El estado actual se guarda y se puede recuperar con «Deshacer restauración».',
+    'restore_replace': 'Reemplazar',
+    'restore_undo': 'Deshacer restauración',
+    'restore_undone': 'Se recuperaron las notas anteriores',
+    'damaged_title': 'Algunas notas no se pudieron leer',
+    'damaged_body': 'Los datos de la app están dañados. El archivo original se guardó aparte, no se borró nada. Envíatelo y restaura las notas desde una copia de seguridad.',
+    'damaged_share': 'Enviar la copia',
+    'chat_locked_preview': '🔒 Chat bloqueado',
+    'sched_no_date': 'Sin fecha',
+    'photo_take': 'Tomar una foto',
+    'archive_show': 'Mostrar chats archivados',
+    'archive_hide': 'Ocultar el archivo',
+    'finish_subtasks': 'Primero termina las subtareas',
+    'ai_speak_hint': 'Habla: el texto aparecerá aquí',
+    'edit_caption': 'Editar descripción',
     'app_title': 'Notas',
     'settings': 'Ajustes',
     'section_appearance': 'APARIENCIA',
@@ -2225,6 +2307,22 @@ const strings = <String, Map<String, String>>{
   'month_3': 'de marzo',
   },
   'fr': {
+    'restore_confirm_title': 'Remplacer toutes les notes ?',
+    'restore_confirm_body': 'Il y a {} notes actuellement. La copie « {} » les remplacera. L’état actuel est conservé et peut être rétabli avec « Annuler la restauration ».',
+    'restore_replace': 'Remplacer',
+    'restore_undo': 'Annuler la restauration',
+    'restore_undone': 'Les notes précédentes sont de retour',
+    'damaged_title': 'Certaines notes sont illisibles',
+    'damaged_body': 'Les données de l’app sont endommagées. Le fichier d’origine est conservé à part, rien n’a été effacé. Envoyez-le-vous et restaurez vos notes depuis une sauvegarde.',
+    'damaged_share': 'Envoyer la copie',
+    'chat_locked_preview': '🔒 Chat verrouillé',
+    'sched_no_date': 'Sans date',
+    'photo_take': 'Prendre une photo',
+    'archive_show': 'Afficher les chats archivés',
+    'archive_hide': 'Masquer l’archive',
+    'finish_subtasks': 'Terminez d’abord les sous-tâches',
+    'ai_speak_hint': 'Parlez : le texte s’affichera ici',
+    'edit_caption': 'Modifier la légende',
     'app_title': 'Notes',
     'settings': 'Paramètres',
     'section_appearance': 'APPARENCE',
@@ -2669,9 +2767,11 @@ const strings = <String, Map<String, String>>{
 
 String Function(String, [List<String>?]) makeTranslator(String lang) {
   final table = strings[lang] ?? strings['ru']!;
+  final found = bizLangs.indexOf(lang);
+  final column = found < 0 ? 0 : found;
 
   String tr(String key, [List<String>? fmt]) {
-    final value = table[key] ?? key;
+    final value = table[key] ?? bizStrings[key]?[column] ?? key;
     if (fmt == null || fmt.isEmpty) return value;
     var out = value;
     for (var i = 0; i < fmt.length; i++) {

@@ -60,6 +60,7 @@ class _LockSettingsScreenState extends State<LockSettingsScreen> {
     if (!ok) return;
     await AppLock.setEnabled(false);
     await ChatLock.clearAll();
+    await widget.model.onLockChanged();
     if (!mounted) return;
     setState(() {
       _enabled = false;

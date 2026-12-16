@@ -31,9 +31,11 @@ import '../src/theme.dart';
 import '../src/undo.dart';
 import '../src/undo_toast.dart';
 import '../src/widgets.dart';
+import 'biz_chat_screen.dart';
 import 'chat_edit_screen.dart';
 
-class ChatScreen extends StatefulWidget {
+/// Opens the right screen for the chat type; every caller uses this one.
+class ChatScreen extends StatelessWidget {
   const ChatScreen({
     super.key,
     required this.model,
@@ -48,7 +50,38 @@ class ChatScreen extends StatefulWidget {
   final String? highlightEntryId;
 
   @override
-  State<ChatScreen> createState() => _ChatScreenState();
+  Widget build(BuildContext context) {
+    if (model.state.chatById(chatId)?.isBiz ?? false) {
+      return BizChatScreen(
+        model: model,
+        chatId: chatId,
+        openEntryId: scrollToEntryId,
+      );
+    }
+    return _NotesChatScreen(
+      model: model,
+      chatId: chatId,
+      scrollToEntryId: scrollToEntryId,
+      highlightEntryId: highlightEntryId,
+    );
+  }
+}
+
+class _NotesChatScreen extends StatefulWidget {
+  const _NotesChatScreen({
+    required this.model,
+    required this.chatId,
+    this.scrollToEntryId,
+    this.highlightEntryId,
+  });
+
+  final AppModel model;
+  final String chatId;
+  final String? scrollToEntryId;
+  final String? highlightEntryId;
+
+  @override
+  State<_NotesChatScreen> createState() => _ChatScreenState();
 }
 
 class _KanbanMoveSnapshot {
@@ -78,7 +111,7 @@ class _KanbanMoveSnapshot {
   }
 }
 
-class _ChatScreenState extends State<ChatScreen> {
+class _ChatScreenState extends State<_NotesChatScreen> {
   final _text = TextEditingController();
   final _editText = TextEditingController();
   final _searchCtrl = TextEditingController();
@@ -179,7 +212,7 @@ class _ChatScreenState extends State<ChatScreen> {
   /// re-creates its future on every build restarts the work each time.
   final Map<String, Future<String>> _pathFutures = {};
   final Map<String, Future<LinkPreviewData?>> _previewFutures = {};
-  final List<GestureRecognizer> _recognizers = [];
+  final Map<String, GestureRecognizer> _recognizers = {};
 
   Future<String> _pathOf(String media) =>
       _pathFutures.putIfAbsent(media, () => MediaStore().pathOf(media));
@@ -244,7 +277,7 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   @override
-  void didUpdateWidget(covariant ChatScreen oldWidget) {
+  void didUpdateWidget(covariant _NotesChatScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.chatId == widget.chatId &&
         oldWidget.scrollToEntryId == widget.scrollToEntryId) {
@@ -261,6 +294,7 @@ class _ChatScreenState extends State<ChatScreen> {
   void dispose() {
     widget.model.removeListener(_onModel);
     _text.removeListener(_saveDraft);
+    if (_draftTimer != null) _flushDraft();
     _text.removeListener(_updateTagQuery);
     _text.dispose();
     _editText.dispose();
@@ -273,7 +307,7 @@ class _ChatScreenState extends State<ChatScreen> {
     _recordTimer?.cancel();
     _ampSub?.cancel();
     if (_dictating) SpeechService.cancel();
-    for (final r in _recognizers) {
+    for (final r in _recognizers.values) {
       r.dispose();
     }
     super.dispose();
@@ -312,7 +346,18 @@ class _ChatScreenState extends State<ChatScreen> {
     } catch (_) {}
   }
 
+  Timer? _draftTimer;
+
+  /// Every write rewrites the whole preferences file (all notes included),
+  /// so typing only saves after a short pause and when the chat closes.
   void _saveDraft() {
+    _draftTimer?.cancel();
+    _draftTimer = Timer(const Duration(milliseconds: 500), _flushDraft);
+  }
+
+  void _flushDraft() {
+    _draftTimer?.cancel();
+    _draftTimer = null;
     final text = _text.text;
     SharedPreferences.getInstance().then((prefs) {
       if (text.isEmpty) {
@@ -324,6 +369,8 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   void _clearDraft() {
+    _draftTimer?.cancel();
+    _draftTimer = null;
     SharedPreferences.getInstance().then((prefs) => prefs.remove(_draftKey));
   }
 
@@ -386,29 +433,24 @@ class _ChatScreenState extends State<ChatScreen> {
       List<int>? recurrenceDays,
       int? monthDay,
       int priority,
-    })
+    })?
   >
   _pickTaskSchedule() async {
-    if (!mounted) {
-      return (
-        dueAt: null,
-        recurrence: null,
-        recurrenceDays: null,
-        monthDay: null,
-        priority: 0,
-      );
-    }
+    if (!mounted) return null;
     final res = await showScheduleSheet(
       context,
       widget.model,
       showPriority: true,
+      // A text note "with a date" is a reminder, so only tasks may skip it.
+      allowNoDate: _isTaskLike,
     );
+    if (res == null) return null;
     return (
-      dueAt: res?.dueAt,
-      recurrence: res?.recurrence,
-      recurrenceDays: res?.recurrenceDays,
-      monthDay: res?.monthDay,
-      priority: res?.priority ?? 0,
+      dueAt: res.dueAt,
+      recurrence: res.recurrence,
+      recurrenceDays: res.recurrenceDays,
+      monthDay: res.monthDay,
+      priority: res.priority,
     );
   }
 
@@ -423,7 +465,7 @@ class _ChatScreenState extends State<ChatScreen> {
     await RemindersService.instance.schedule(
       Reminder(id: entry.id, chatId: widget.chatId, when: entry.dueAt!),
       widget.model.tr('remind_title', [_chat.name]),
-      entryNotifBody(entry, widget.model.tr),
+      widget.model.notifBodyFor(entry, chat),
       actionLabels: [
         widget.model.tr('notif_postpone'),
         widget.model.tr('notif_done'),
@@ -440,7 +482,7 @@ class _ChatScreenState extends State<ChatScreen> {
     if (text.isEmpty || _pendingImagePath != null) return;
     HapticFeedback.mediumImpact();
     final sched = await _pickTaskSchedule();
-    if (!mounted || sched.dueAt == null) return;
+    if (!mounted || sched == null) return;
     final isTaskLike = _isTaskLike;
     final entry = Entry(
       id: uid('e'),
@@ -511,12 +553,15 @@ class _ChatScreenState extends State<ChatScreen> {
     _text.clear();
     _clearDraft();
     if (mounted) setState(() {});
-    widget.model.save();
+    await widget.model.save();
+    await _scheduleEntryReminder(entry);
   }
 
-  Future<void> _pickImage() async {
+  Future<void> _pickImage({bool camera = false}) async {
     try {
-      final file = await _imagePicker.pickImage(source: ImageSource.gallery);
+      final file = await _imagePicker.pickImage(
+        source: camera ? ImageSource.camera : ImageSource.gallery,
+      );
       if (file == null) return;
       HapticFeedback.lightImpact();
       setState(() => _pendingImagePath = file.path);
@@ -554,6 +599,15 @@ class _ChatScreenState extends State<ChatScreen> {
               ),
               onTap: () => Navigator.pop(ctx, 'photo'),
             ),
+            if (Platform.isAndroid || Platform.isIOS)
+              ListTile(
+                leading: Icon(Icons.photo_camera_outlined, color: p.accent),
+                title: Text(
+                  model.tr('photo_take'),
+                  style: TextStyle(color: p.text),
+                ),
+                onTap: () => Navigator.pop(ctx, 'photo_camera'),
+              ),
             ListTile(
               leading: Icon(Icons.video_library_outlined, color: p.accent),
               title: Text(
@@ -586,6 +640,8 @@ class _ChatScreenState extends State<ChatScreen> {
     );
     if (result == 'photo') {
       await _pickImage();
+    } else if (result == 'photo_camera') {
+      await _pickImage(camera: true);
     } else if (result == 'video') {
       await _pickVideo(camera: false);
     } else if (result == 'video_camera') {
@@ -903,6 +959,7 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> _stopDictation({bool save = true}) async {
     if (!_dictating) return;
     await SpeechService.stop();
+    if (!mounted) return;
     final text = _dictationText.trim();
     setState(() => _dictating = false);
     if (!save || text.isEmpty) {
@@ -929,7 +986,7 @@ class _ChatScreenState extends State<ChatScreen> {
       _toast(
         isTasks
             ? widget.model.tr('todo_added', [_chat.name])
-            : widget.model.tr('copied'),
+            : widget.model.tr('note_created'),
       );
     }
     HapticFeedback.lightImpact();
@@ -938,6 +995,7 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> _cancelDictation() async {
     if (!_dictating) return;
     await SpeechService.cancel();
+    if (!mounted) return;
     setState(() {
       _dictating = false;
       _dictationText = '';
@@ -1023,11 +1081,11 @@ class _ChatScreenState extends State<ChatScreen> {
         context,
         widget.model,
         showPriority: true,
+        allowNoDate: true,
       );
-      if (sched == null || sched.dueAt == null) {
+      if (sched == null) {
         // Пользователь отменил — не создаём задачу, или создаём без времени? Пока не создаём
-        if (sched == null) return;
-        if (sched.dueAt == null) return;
+        return;
       }
       final entry = Entry(
         id: uid('e'),
@@ -1147,7 +1205,7 @@ class _ChatScreenState extends State<ChatScreen> {
     );
     if (result == null) return;
     await widget.model.save();
-    setState(() {});
+    if (mounted) setState(() {});
   }
 
   Future<void> _setReminder() async {
@@ -1219,14 +1277,14 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _shareEntry(Entry e) async {
     try {
-      await ShareService.shareEntry(e, fallbackText: widget.model.tr('photo'));
+      await ShareService.shareEntry(e);
     } catch (_) {
       if (mounted) _toast(widget.model.tr('backup_error'), error: true);
     }
   }
 
   Future<void> _downloadEntry(Entry e) async {
-    final path = await ShareService.downloadImage(e);
+    final path = await ShareService.downloadMedia(e);
     if (!mounted) return;
     if (path != null) {
       _toast(widget.model.tr('downloaded'));
@@ -1239,10 +1297,7 @@ class _ChatScreenState extends State<ChatScreen> {
     final entries = _selectedEntries;
     if (entries.isEmpty) return;
     try {
-      await ShareService.shareEntries(
-        entries,
-        fallbackText: widget.model.tr('photo'),
-      );
+      await ShareService.shareEntries(entries);
     } catch (_) {
       if (mounted) _toast(widget.model.tr('backup_error'), error: true);
     }
@@ -1319,29 +1374,7 @@ class _ChatScreenState extends State<ChatScreen> {
     switch (action) {
       case EntryAction.schedTime:
         if (!mounted) return;
-        final res = await showScheduleSheet(
-          context,
-          widget.model,
-          initialDueAt: entry.dueAt,
-          initialRecurrence: entry.recurrence,
-          initialRecurrenceDays: entry.recurrenceDays,
-          initialMonthDay: entry.monthDay,
-        );
-        if (res == null || res.dueAt == null) return;
-        entry.dueAt = res.dueAt;
-        entry.recurrence = res.recurrence;
-        entry.recurrenceDays = res.recurrenceDays == null
-            ? null
-            : List.of(res.recurrenceDays!);
-        entry.monthDay = res.monthDay;
-        entry.updatedAt = DateTime.now().millisecondsSinceEpoch;
-        widget.model.dropEntrySnooze(entry); // new time replaces a postpone
-        await widget.model.save();
-        await widget.model.rescheduleAlarms();
-        if (mounted) {
-          setState(() {});
-          _toast(widget.model.tr('change_time_done'));
-        }
+        await _editEntrySchedule(entry);
         break;
       case EntryAction.select:
         _toggleSelect(entry.id);
@@ -1650,7 +1683,8 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _saveEdit(Entry entry) async {
     final text = _editText.text.trim();
-    if (text.isEmpty) return;
+    // A caption may be cleared; a text note may not become empty.
+    if (text.isEmpty && entry.media == null) return;
     entry.text = text;
     entry.tags = extractTags(text);
     entry.editedAt = DateTime.now().millisecondsSinceEpoch;
@@ -1658,7 +1692,7 @@ class _ChatScreenState extends State<ChatScreen> {
     _editingId = null;
     _editText.clear();
     await widget.model.save();
-    setState(() {});
+    if (mounted) setState(() {});
   }
 
   String _timeWithEdited(Entry e) {
@@ -1696,8 +1730,9 @@ class _ChatScreenState extends State<ChatScreen> {
       initialRecurrence: entry.recurrence,
       initialRecurrenceDays: entry.recurrenceDays,
       initialMonthDay: entry.monthDay,
+      allowNoDate: entry.dueAt != null,
     );
-    if (res == null || res.dueAt == null) return;
+    if (res == null) return;
     entry.dueAt = res.dueAt;
     entry.recurrence = res.recurrence;
     entry.recurrenceDays = res.recurrenceDays == null
@@ -1705,6 +1740,7 @@ class _ChatScreenState extends State<ChatScreen> {
         : List.of(res.recurrenceDays!);
     entry.monthDay = res.monthDay;
     entry.updatedAt = DateTime.now().millisecondsSinceEpoch;
+    widget.model.dropEntrySnooze(entry); // new time replaces a postpone
     await widget.model.save();
     await widget.model.rescheduleAlarms();
     if (mounted) {
@@ -2264,6 +2300,9 @@ class _ChatScreenState extends State<ChatScreen> {
                   await _copySelected();
                 } else if (v == 'forward') {
                   await _forwardSelected();
+                } else if (v == 'download' && one != null) {
+                  if (mounted) setState(() => _selectedIds.clear());
+                  await _downloadEntry(one);
                 } else if (v == 'share') {
                   await _shareSelected();
                 } else if (v == 'delete') {
@@ -2271,6 +2310,21 @@ class _ChatScreenState extends State<ChatScreen> {
                 }
               },
               itemBuilder: (_) => [
+                if (one?.media != null)
+                  PopupMenuItem(
+                    value: 'download',
+                    height: 42,
+                    child: Row(
+                      children: [
+                        Icon(Icons.download, size: 18, color: p.textSoft),
+                        const SizedBox(width: 10),
+                        Text(
+                          widget.model.tr('download'),
+                          style: TextStyle(fontSize: 14, color: p.text),
+                        ),
+                      ],
+                    ),
+                  ),
                 if (_isKanban && ownedMatches.isNotEmpty)
                   PopupMenuItem(
                     value: 'move',
@@ -2316,7 +2370,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 PopupMenuItem(
                   value: 'edit',
                   enabled:
-                      one != null && (one.type == 'text' || one.type == 'todo'),
+                      one != null && one.isTextEditable,
                   height: 42,
                   child: Row(
                     children: [
@@ -2324,19 +2378,21 @@ class _ChatScreenState extends State<ChatScreen> {
                         Icons.edit,
                         size: 18,
                         color:
-                            one != null &&
-                                (one.type == 'text' || one.type == 'todo')
+                            one != null && one.isTextEditable
                             ? p.textSoft
                             : p.textFaint,
                       ),
                       const SizedBox(width: 10),
                       Text(
-                        widget.model.tr('edit'),
+                        widget.model.tr(
+                          one?.media != null
+                              ? 'edit_caption'
+                              : 'edit',
+                        ),
                         style: TextStyle(
                           fontSize: 14,
                           color:
-                              one != null &&
-                                  (one.type == 'text' || one.type == 'todo')
+                              one != null && one.isTextEditable
                               ? p.text
                               : p.textFaint,
                         ),
@@ -2573,6 +2629,7 @@ class _ChatScreenState extends State<ChatScreen> {
                       _chatOrNull?.folderId,
                     );
                   }
+                  await widget.model.onLockChanged();
                   if (mounted) setState(() {});
                   break;
               }
@@ -3201,6 +3258,7 @@ class _ChatScreenState extends State<ChatScreen> {
     bool selected = false,
   }) {
     Widget content = switch (entry.type) {
+      _ when _editingId == entry.id => _buildEditBox(model, entry),
       'text' => _buildTextBubble(model, entry),
       'image' => _buildImageBubble(model, entry),
       'audio' => _buildAudioBubble(model, entry),
@@ -3259,8 +3317,8 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
-  Widget _buildTextBubble(AppModel model, Entry entry) {
-    if (_editingId == entry.id) {
+  /// Inline editor of a text note or of a photo/file caption.
+  Widget _buildEditBox(AppModel model, Entry entry) {
       final field = TextField(
         controller: _editText,
         autofocus: true,
@@ -3306,8 +3364,9 @@ class _ChatScreenState extends State<ChatScreen> {
           ],
         ),
       );
-    }
+  }
 
+  Widget _buildTextBubble(AppModel model, Entry entry) {
     final isMd = _isMarkdown(entry.text);
     return Container(
       constraints: const BoxConstraints(maxWidth: 320),
@@ -3415,11 +3474,6 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   List<TextSpan> _highlightTags(String text, Palette p) {
-    // Dispose recognizers from the previous build to prevent native resource leak.
-    for (final r in _recognizers) {
-      r.dispose();
-    }
-    _recognizers.clear();
     final spans = <TextSpan>[];
     // Combined regex: #tag OR https URL.
     final re = RegExp(r'(#[\wа-яёіїєґА-ЯЁІЇЄҐ]+|https?://[^\s<>")\]]+)');
@@ -3437,11 +3491,13 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
         );
       } else {
-        // URL: styled as a link and wrapped with tap gesture. Recognizers
-        // are tracked and disposed with the State — a fresh one per build
-        // used to leak native resources on every rebuild.
-        final recognizer = _linkTapRecognizer(match);
-        _recognizers.add(recognizer);
+        // URL: styled as a link and wrapped with tap gesture. One recognizer
+        // per address, disposed with the State: rebuilding one bubble used
+        // to dispose the links of every other bubble on screen.
+        final recognizer = _recognizers.putIfAbsent(
+          match,
+          () => _linkTapRecognizer(match),
+        );
         spans.add(
           TextSpan(
             text: match,
@@ -3969,6 +4025,13 @@ class _ChatScreenState extends State<ChatScreen> {
                 ),
               ],
             ),
+            if (entry.text.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                entry.text,
+                style: TNTypography.bubbleText.copyWith(color: p.text),
+              ),
+            ],
             const SizedBox(height: 4),
             Row(
               mainAxisSize: MainAxisSize.min,
@@ -4230,7 +4293,10 @@ class _ChatScreenState extends State<ChatScreen> {
     final items = entry.items ??= <TodoItem>[];
     final prevDone = {for (final i in items) i.id: i.done};
     final prevDue = entry.dueAt;
-    toggleTodoCascade(items, item.id);
+    if (!toggleTodoCascade(items, item.id)) {
+      _toast(widget.model.tr('finish_subtasks'));
+      return;
+    }
     entry.updatedAt = DateTime.now().millisecondsSinceEpoch;
     final becameDone = item.done;
     final reopened = await _runTaskPipeline([entry]);
@@ -4396,7 +4462,7 @@ class _ChatScreenState extends State<ChatScreen> {
       ),
     );
     if (action == null) return;
-    final items = entry.items ?? <TodoItem>[];
+    final items = entry.items ??= <TodoItem>[];
     if (action == 'delete') {
       removeTodoItem(items, item!.id);
     } else if (action == 'save') {
@@ -4417,6 +4483,8 @@ class _ChatScreenState extends State<ChatScreen> {
         );
       }
     }
+    // Without a fresh stamp the next cloud merge took the old copy back.
+    entry.updatedAt = DateTime.now().millisecondsSinceEpoch;
     await model.save();
     // Item add/delete changes the done-composition: a removed last undone
     // item (or an added undone one) must re-arm/drop the alarm.
@@ -5210,7 +5278,7 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
             child: _dictationText.isEmpty
                 ? Text(
-                    model.tr('rec_too_short'),
+                    model.tr('ai_speak_hint'),
                     style: TextStyle(
                       fontSize: 13,
                       color: p.textFaint,

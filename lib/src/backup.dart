@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:archive/archive_io.dart';
 import 'package:flutter/foundation.dart';
@@ -10,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'app_log.dart';
 import 'backup_crypto.dart';
 import 'media.dart';
+import 'safety_copy.dart';
 import 'state.dart';
 
 /// App settings carried inside every backup zip (chats live in data.json,
@@ -165,6 +167,8 @@ class BackupService {
       final prefs = await SharedPreferences.getInstance();
       final days = await getDays();
       if (days <= 0) return null;
+      // Never rotate good copies out in favour of an empty database.
+      if (state.chats.isEmpty && state.entries.isEmpty) return null;
       final dir = prefs.getString(dirKey);
       // Desktop requires a chosen folder; on Android the destination is
       // always Downloads, written through MediaStore.
@@ -191,19 +195,29 @@ class BackupService {
     String? password,
   }) async {
     final name = _fileName();
-    var zip = await _buildZip(state);
-    // E2E: with a password set, the archive never leaves the device in
-    // plaintext (local file AND cloud uploads share this path).
-    if (password != null && password.isNotEmpty) {
-      zip = await BackupCrypto.encrypt(zip, password);
+    final zip = await _zipToFile(state);
+    try {
+      // E2E: with a password set, the archive never leaves the device in
+      // plaintext (local file AND cloud uploads share this path).
+      if (password != null && password.isNotEmpty) {
+        final enc = await BackupCrypto.encrypt(await zip.readAsBytes(), password);
+        await zip.writeAsBytes(enc, flush: true);
+      }
+      return await _store(zip, name, dir);
+    } finally {
+      await _dropTemp(zip);
     }
+  }
+
+  /// Puts the finished archive where the user looks for backups.
+  static Future<String> _store(File zip, String name, String? dir) async {
     if (defaultTargetPlatform == TargetPlatform.android) {
       final max = await getMaxBackups();
       final saved = await _backupChannel.invokeMethod<String>(
         'saveToDownloads',
         {
           'name': name,
-          'bytes': Uint8List.fromList(zip),
+          'path': zip.path,
           'keepMax': max,
         },
       );
@@ -215,19 +229,32 @@ class BackupService {
       if (await d.exists()) target = d;
     }
     final file = File('${target.path}${Platform.pathSeparator}$name');
-    await file.writeAsBytes(zip, flush: true);
+    await zip.copy(file.path);
     // Prune old backups — keep at most `max` files.
     final max = await getMaxBackups();
     await pruneBackups(target.path, max: max);
     return file.path;
   }
 
-  static Future<List<int>> buildZip(AppState state) => _buildZip(state);
+  static Future<List<int>> buildZip(AppState state) async {
+    final zip = await _zipToFile(state);
+    try {
+      return await zip.readAsBytes();
+    } finally {
+      await _dropTemp(zip);
+    }
+  }
+
+  static Future<void> _dropTemp(File zip) async {
+    try {
+      await zip.parent.delete(recursive: true);
+    } catch (_) {}
+  }
 
   /// Zip bytes for upload paths — encrypted when a backup password is set
   /// in prefs (the same password the user typed in the backup screen).
   static Future<List<int>> payloadForUpload(AppState state) async {
-    final zip = await _buildZip(state);
+    final zip = await buildZip(state);
     final prefs = await SharedPreferences.getInstance();
     final password = prefs.getString(passKey) ?? '';
     // Errors here must propagate: falling back to the plain ZIP would upload
@@ -236,10 +263,13 @@ class BackupService {
     return zip;
   }
 
-  static Future<List<int>> _buildZip(AppState state) async {
-    final archive = Archive();
-    final jsonBytes = utf8.encode(state.toJson());
-    archive.add(ArchiveFile.bytes('data.json', jsonBytes));
+  /// Writes the archive to a temporary file. Media is streamed from disk in a
+  /// background isolate: holding every photo and video in memory crashed the
+  /// app on large databases.
+  static Future<File> _zipToFile(AppState state) async {
+    final json = state.toJson();
+    String? settings;
+    String? media;
     try {
       final prefs = await SharedPreferences.getInstance();
       final snap = <String, Object?>{};
@@ -248,25 +278,57 @@ class BackupService {
         if (v != null) snap[k] = v;
       }
       if (snap.isNotEmpty) {
-        archive.add(
-          ArchiveFile.bytes('prefs.json', utf8.encode(jsonEncode(snap))),
-        );
+        settings = jsonEncode(snap);
       }
     } catch (_) {}
     try {
       final mediaDir = await MediaStore().dir();
-      if (await mediaDir.exists()) {
-        await for (final e in mediaDir.list()) {
-          if (e is! File) continue;
-          try {
-            final base = e.uri.pathSegments.last;
-            final bytes = await e.readAsBytes();
-            archive.add(ArchiveFile.bytes('media/$base', bytes));
-          } catch (_) {}
-        }
-      }
+      if (await mediaDir.exists()) media = mediaDir.path;
     } catch (_) {}
-    return ZipEncoder().encode(archive);
+    Directory base;
+    try {
+      base = await getTemporaryDirectory();
+    } catch (_) {
+      base = Directory.systemTemp;
+    }
+    final tmp = await base.createTemp('tn-zip');
+    final out = '${tmp.path}${Platform.pathSeparator}backup.zip';
+    try {
+      await _runZip(out, json, settings, media);
+    } catch (_) {
+      await _dropTemp(File(out));
+      rethrow;
+    }
+    return File(out);
+  }
+
+  // Separate function: the isolate closure must capture plain values only.
+  static Future<void> _runZip(
+          String out, String json, String? settings, String? media) =>
+      Isolate.run(() => _writeZip(out, json, settings, media));
+
+  static Future<void> _writeZip(
+      String out, String json, String? settings, String? media) async {
+    final zip = ZipFileEncoder()..create(out);
+    zip.addArchiveFile(ArchiveFile.bytes('data.json', utf8.encode(json)));
+    if (settings != null) {
+      zip.addArchiveFile(
+          ArchiveFile.bytes('prefs.json', utf8.encode(settings)));
+    }
+    if (media != null) {
+      for (final e in Directory(media).listSync()) {
+        if (e is! File) continue;
+        try {
+          e.openSync().closeSync();
+        } catch (_) {
+          continue; // unreadable file: back up everything else
+        }
+        // Photos, voice and video are compressed already.
+        await zip.addFile(
+            e, 'media/${e.uri.pathSegments.last}', ZipFileEncoder.store);
+      }
+    }
+    await zip.close();
   }
 
   static Future<void> importFrom(
@@ -275,6 +337,20 @@ class BackupService {
     String? password,
     bool merge = false,
   }) async {
+    final head = await file
+        .openRead(0, 64)
+        .fold<List<int>>(<int>[], (a, b) => a..addAll(b));
+    if (file.path.toLowerCase().endsWith('.zip') &&
+        !BackupCrypto.isEncrypted(head)) {
+      // Read straight from disk: the archive may be larger than free memory.
+      final input = InputFileStream(file.path);
+      try {
+        await _importZip(ZipDecoder().decodeStream(input), state, merge: merge);
+      } finally {
+        await input.close();
+      }
+      return;
+    }
     final bytes = await file.readAsBytes();
     await importFromBytes(
       bytes,
@@ -307,23 +383,48 @@ class BackupService {
       bytes = plain;
     }
     if (sourceName.toLowerCase().endsWith('.zip')) {
-      await _importZipBytes(bytes, state, merge: merge);
+      await _importZip(ZipDecoder().decodeBytes(bytes), state, merge: merge);
     } else {
-      if (merge) {
-        state.mergeFromJson(utf8.decode(bytes));
-      } else {
-        state.loadFromJson(utf8.decode(bytes));
-      }
+      await _applyJson(utf8.decode(bytes), state, merge: merge);
       await state.save();
     }
   }
 
-  static Future<void> _importZipBytes(
-    List<int> bytes,
+  /// Puts [raw] into [state], keeping a copy of the current notes first.
+  static Future<void> _applyJson(
+    String raw,
+    AppState state, {
+    required bool merge,
+  }) async {
+    final data = jsonDecode(raw);
+    // Any other JSON file used to be accepted and wiped every note.
+    if (data is! Map || (data['chats'] is! List && data['entries'] is! List)) {
+      throw const FormatException('not a TN backup');
+    }
+    if (state.chats.isNotEmpty || state.entries.isNotEmpty) {
+      await SafetyCopy.write(SafetyCopy.beforeRestore, state.toJson());
+    }
+    if (merge) {
+      state.mergeFromJson(raw);
+    } else {
+      state.loadFromJson(raw);
+    }
+  }
+
+  /// Puts back the notes as they were before the last restore. The current
+  /// ones get their own copy, so this can be undone as well.
+  static Future<bool> undoRestore(AppState state) async {
+    final file = await SafetyCopy.latest(SafetyCopy.beforeRestore);
+    if (file == null) return false;
+    await importFrom(file, state);
+    return true;
+  }
+
+  static Future<void> _importZip(
+    Archive archive,
     AppState state, {
     bool merge = false,
   }) async {
-    final archive = ZipDecoder().decodeBytes(bytes);
     ArchiveFile? data;
     ArchiveFile? prefsFile;
     for (final f in archive) {
@@ -333,11 +434,7 @@ class BackupService {
       }
     }
     if (data == null) throw const FormatException('no data.json in backup');
-    if (merge) {
-      state.mergeFromJson(utf8.decode(data.content));
-    } else {
-      state.loadFromJson(utf8.decode(data.content));
-    }
+    await _applyJson(utf8.decode(data.content), state, merge: merge);
 
     // apply saved app settings
     if (prefsFile != null) {
@@ -384,6 +481,7 @@ class BackupService {
         );
         if (await dest.exists()) continue;
         await dest.writeAsBytes(f.content, flush: true);
+        f.clear();
       }
     } catch (e, st) {
       // No media dir (tests, transient FS errors) — data.json is restored

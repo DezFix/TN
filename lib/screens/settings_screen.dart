@@ -17,6 +17,7 @@ import '../src/i18n.dart';
 import '../src/rss.dart';
 import '../src/theme.dart';
 import 'backup_screen.dart';
+import 'biz_settings_screen.dart';
 import 'folder_tabs_order_screen.dart';
 import 'tags_screen.dart';
 import 'trash_screen.dart';
@@ -420,6 +421,32 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                 ),
               ],
+            ),
+          ),
+          _sectionLabel(tr('biz_settings'), p),
+          _card(
+            p,
+            child: InkWell(
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => BizSettingsScreen(model: model),
+                ),
+              ),
+              borderRadius: BorderRadius.circular(12),
+              child: Row(
+                children: [
+                  Icon(Icons.work_outline, size: 20, color: p.accent),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      tr('biz_settings_sub'),
+                      style: TextStyle(fontSize: 14.5, color: p.text),
+                    ),
+                  ),
+                  Icon(Icons.chevron_right, size: 20, color: p.textFaint),
+                ],
+              ),
             ),
           ),
           _sectionLabel(tr('folders'), p),
