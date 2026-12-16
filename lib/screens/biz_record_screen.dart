@@ -458,7 +458,9 @@ class _BizRecordScreenState extends State<BizRecordScreen> {
             style: TextStyle(fontSize: 14, color: p.textSoft)),
       for (final l in r.lines)
         BizRow(
-            _lineName(r, l),
+            l.own
+                ? '${_lineName(r, l)}\n${_tr('biz_own')}'
+                : _lineName(r, l),
             l.cost
                 ? money(-l.sum)
                 : '${l.sum > 0 ? '+' : ''}${money(l.sum)}',

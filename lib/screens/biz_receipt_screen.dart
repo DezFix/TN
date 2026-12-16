@@ -220,14 +220,14 @@ class BizReceiptPaper extends StatelessWidget {
                     color: p.text)),
           ],
           dash,
-          for (final l in r.lines)
+          for (final l in r.lines.where((l) => !l.own))
             BizRow(
                 l.qty == 1
                     ? l.name
                     : '${l.name}\n${fmtQty(l.qty)} × ${money(l.price)}',
                 money(l.sum),
                 p: p),
-          if (r.lines.isNotEmpty) dash,
+          if (r.lines.any((l) => !l.own)) dash,
           Row(
             children: [
               Text(tr('biz_total'),

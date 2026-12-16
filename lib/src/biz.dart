@@ -73,6 +73,7 @@ class BizLine {
       this.qty = 1,
       this.price = 0,
       this.cost = false,
+      this.own = false,
       this.ts});
 
   String name;
@@ -83,16 +84,22 @@ class BizLine {
   /// client pays it back. Otherwise it is work, the owner's earnings.
   bool cost;
 
+  /// A cost the client does not pay back: a favour for a friend, a mistake
+  /// to fix. Not in the client's price and not in the receipt.
+  bool own;
+
   /// Costs only: when the money was spent.
   int? ts;
 
   int get sum => (qty * price).round();
+  int get charged => own ? 0 : sum;
 
   factory BizLine.fromJson(Map<String, dynamic> j) => BizLine(
         name: j['name'] as String? ?? '',
         qty: (j['qty'] as num?)?.toDouble() ?? 1,
         price: (j['price'] as num?)?.toInt() ?? 0,
         cost: j['cost'] as bool? ?? false,
+        own: j['own'] as bool? ?? false,
         ts: (j['ts'] as num?)?.toInt(),
       );
 
@@ -101,6 +108,7 @@ class BizLine {
         'qty': qty,
         'price': price,
         if (cost) 'cost': true,
+        if (own) 'own': true,
         if (ts != null) 'ts': ts,
       };
 }
@@ -181,7 +189,7 @@ class BizRecord {
   String phone;
   String category; // expenses only
 
-  /// Parts and work. The client pays for all of them.
+  /// Parts and work. The client pays for all of them but [BizLine.own].
   List<BizLine> lines;
   List<BizPay> pays;
   List<BizStep> steps;
@@ -195,7 +203,7 @@ class BizRecord {
   bool get isExpense => kind == bizExpense;
   bool get isClosed => closedAt != null;
 
-  int get total => lines.fold(0, (s, l) => s + l.sum);
+  int get total => lines.fold(0, (s, l) => s + l.charged);
   int get spent => lines.fold(0, (s, l) => s + (l.cost ? l.sum : 0));
 
   /// What is left after the costs; a cancelled order brings only what was

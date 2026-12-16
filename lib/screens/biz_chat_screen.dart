@@ -710,7 +710,8 @@ class _BizChatScreenState extends State<BizChatScreen> {
                         color: p.text)),
               ),
               const SizedBox(width: 10),
-              if (r.total > 0)
+              // Zero is a price too: a job done for free.
+              if (r.lines.isNotEmpty)
                 Text(amount,
                   style: TextStyle(
                       fontSize: 16.5,

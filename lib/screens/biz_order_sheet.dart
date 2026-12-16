@@ -58,8 +58,9 @@ class BizOrderSheet extends StatefulWidget {
 }
 
 class _LineCtrl {
-  _LineCtrl({required this.cost, this.old})
-      : name = TextEditingController(text: old == null ? '' : _name(old)),
+  _LineCtrl({required this.cost, this.old, this.label = 'biz_line_name'})
+      : own = old?.own ?? false,
+        name = TextEditingController(text: old == null ? '' : _name(old)),
         price = TextEditingController(
             text: old == null || old.sum == 0 ? '' : plainMoney(old.sum));
 
@@ -73,6 +74,12 @@ class _LineCtrl {
 
   /// Minus: money spent. Plus: money earned.
   bool cost;
+
+  /// Minus that the client does not pay back.
+  bool own;
+
+  /// Text key of the name field.
+  final String label;
 
   bool get isEmpty => name.text.trim().isEmpty && price.text.trim().isEmpty;
 
@@ -98,12 +105,14 @@ class _LineCtrl {
           qty: old!.qty,
           price: old!.price,
           cost: cost,
+          own: own,
           ts: ts);
     }
     return BizLine(
         name: text.isEmpty ? fallback : text,
         price: sum ?? 0,
         cost: cost,
+        own: own,
         ts: ts);
   }
 
@@ -155,8 +164,12 @@ class _BizOrderSheetState extends State<BizOrderSheet> {
     _added.addAll(widget.photos);
     _more = _photos.isNotEmpty || _details.text.isNotEmpty;
     _dirty = widget.photos.isNotEmpty;
-    if (_lines.isEmpty) {
-      _lines.addAll([_LineCtrl(cost: true), _LineCtrl(cost: false)]);
+    if (!_editing) {
+      // Only a suggestion: any line can be removed or change its sign.
+      _lines.addAll([
+        _LineCtrl(cost: true, label: 'biz_part'),
+        _LineCtrl(cost: false, label: 'biz_work'),
+      ]);
     }
   }
 
@@ -173,11 +186,35 @@ class _BizOrderSheetState extends State<BizOrderSheet> {
 
   void _touch([String? _]) => setState(() => _dirty = true);
 
-  String _lineLabel(bool cost) => _tr(cost ? 'biz_part' : 'biz_work');
+  /// Name of a line left without one.
+  String _lineName(_LineCtrl l) => _tr(l.label != 'biz_line_name'
+      ? l.label
+      : l.cost
+          ? 'biz_part'
+          : 'biz_work');
 
-  int get _total => _lines.fold(0, (s, l) => s + (l.sum ?? 0));
+  int get _total => _lines.fold(0, (s, l) => s + (l.own ? 0 : l.sum ?? 0));
   int get _earned =>
-      _lines.fold(0, (s, l) => s + (l.cost ? 0 : l.sum ?? 0));
+      _total - _lines.fold(0, (s, l) => s + (l.cost ? l.sum ?? 0 : 0));
+
+  Future<void> _pickSign(_LineCtrl l) async {
+    final v = await bizPick<int>(
+        context,
+        widget.model.p,
+        _tr('biz_sign'),
+        [
+          (0, _tr('biz_sign_plus')),
+          (1, _tr('biz_sign_minus')),
+          (2, _tr('biz_sign_own')),
+        ],
+        l.own ? 2 : (l.cost ? 1 : 0));
+    if (v == null || !mounted) return;
+    setState(() {
+      l.cost = v > 0;
+      l.own = v == 2;
+      _dirty = true;
+    });
+  }
 
   // ---------------- due date ----------------
 
@@ -274,7 +311,7 @@ class _BizOrderSheetState extends State<BizOrderSheet> {
     for (final l in _lines) {
       if (l.isEmpty) continue;
       if (l.sum == null) return fail('biz_bad_amount');
-      lines.add(l.toLine(_lineLabel(l.cost), ms, widget.entry?.ts ?? ms));
+      lines.add(l.toLine(_lineName(l), ms, widget.entry?.ts ?? ms));
     }
     if (_set.requireClient && _client.text.trim().isEmpty) {
       return fail('biz_need_client');
@@ -585,32 +622,37 @@ class _BizOrderSheetState extends State<BizOrderSheet> {
                 backgroundColor: color.withValues(alpha: .14),
                 foregroundColor: color,
                 minimumSize: const Size(44, 44)),
-            tooltip: _tr(l.cost ? 'biz_sign_minus' : 'biz_sign_plus'),
-            onPressed: () => setState(() {
-              l.cost = !l.cost;
-              _dirty = true;
-            }),
-            icon: Icon(l.cost ? Icons.remove : Icons.add, size: 22),
+            tooltip: _tr(l.own
+                ? 'biz_sign_own'
+                : l.cost
+                    ? 'biz_sign_minus'
+                    : 'biz_sign_plus'),
+            onPressed: () => _pickSign(l),
+            icon: Icon(
+                l.own
+                    ? Icons.money_off
+                    : l.cost
+                        ? Icons.remove
+                        : Icons.add,
+                size: 22),
           ),
           const SizedBox(width: 8),
           Expanded(
-              flex: 4, child: field(l.name, _lineLabel(l.cost), maxLength: 80)),
+              flex: 4, child: field(l.name, _tr(l.label), maxLength: 80)),
           const SizedBox(width: 8),
           Expanded(flex: 3, child: field(l.price, _tr('biz_price'), money: true)),
-          // An empty line is not saved, so the first two need no button.
-          if (_lines.length > 2)
-            SizedBox(
-              width: 32,
-              child: IconButton(
-                padding: EdgeInsets.zero,
-                tooltip: _tr('delete'),
-                onPressed: () => setState(() {
-                  _gone.add(_lines.removeAt(i));
-                  _dirty = true;
-                }),
-                icon: Icon(Icons.close, size: 19, color: p.textSoft),
-              ),
+          SizedBox(
+            width: 32,
+            child: IconButton(
+              padding: EdgeInsets.zero,
+              tooltip: _tr('delete'),
+              onPressed: () => setState(() {
+                _gone.add(_lines.removeAt(i));
+                _dirty = true;
+              }),
+              icon: Icon(Icons.close, size: 19, color: p.textSoft),
             ),
+          ),
         ],
       ),
     );

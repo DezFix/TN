@@ -401,11 +401,60 @@ void main() {
                   chat: m.state.chats.first,
                   entry: m.state.entries.first)));
       await t.tap(find.byTooltip(m.tr('biz_sign_minus')));
-      await t.pump();
+      await t.pumpAndSettle();
+      await t.tap(find.text(m.tr('biz_sign_plus')));
+      await t.pumpAndSettle();
       await t.tap(find.text(m.tr('save')));
       await t.pumpAndSettle();
       final r = m.state.entries.single.biz!;
       expect([r.total, r.spent, r.earned], [10000, 0, 10000]);
+    });
+
+    testWidgets('a favour: free work, the part at own expense', (t) async {
+      final m = model();
+      await open(t, ChatScreen(model: m, chatId: 'c1'));
+      await t.enterText(find.byType(TextField), 'Ноутбук другу');
+      await t.pump();
+      await t.tap(find.byIcon(Icons.send));
+      await t.pumpAndSettle();
+      await t.enterText(field(m, 'biz_price').first, '250');
+      await t.enterText(field(m, 'biz_price').last, '0');
+      await t.tap(find.byTooltip(m.tr('biz_sign_minus')));
+      await t.pumpAndSettle();
+      await t.tap(find.text(m.tr('biz_sign_own')));
+      await t.pumpAndSettle();
+      await t.tap(find.text(m.tr('biz_create_order')));
+      await t.pumpAndSettle();
+      final e = m.state.entries.single;
+      final r = BizRecord.fromJson(
+          jsonDecode(jsonEncode(e.biz!.toJson())) as Map<String, dynamic>);
+      expect([r.total, r.debt, r.spent, r.earned], [0, 0, 25000, -25000]);
+      expect([for (final l in r.lines) l.name],
+          [m.tr('biz_part'), m.tr('biz_work')]);
+      expect(find.text(fmtMoney(0, 'RUB')), findsWidgets);
+      await open(
+          t,
+          BizReceiptScreen(
+              model: m, chat: m.state.chats.first, entry: e));
+      expect(find.text(m.tr('biz_part')), findsNothing);
+      expect(find.text(m.tr('biz_work')), findsOneWidget);
+    });
+
+    testWidgets('both suggested lines can be removed', (t) async {
+      final m = model();
+      await open(t, ChatScreen(model: m, chatId: 'c1'));
+      await t.enterText(find.byType(TextField), 'Осмотр');
+      await t.pump();
+      await t.tap(find.byIcon(Icons.send));
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip(m.tr('delete')).first);
+      await t.pump();
+      await t.enterText(field(m, 'biz_price'), '300');
+      await t.tap(find.text(m.tr('biz_create_order')));
+      await t.pumpAndSettle();
+      final r = m.state.entries.single.biz!;
+      expect([r.lines.length, r.total, r.spent, r.earned],
+          [1, 30000, 0, 30000]);
     });
 
     testWidgets('sales and expenses from 1.32 stay readable', (t) async {
