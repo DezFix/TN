@@ -249,8 +249,8 @@ class _BizRecordScreenState extends State<BizRecordScreen> {
                   ]),
                 ),
             ]),
+          if (r.isOrder) _estimate(e, chat),
           _money(r),
-          if (r.isOrder) _costs(e, chat),
           if (open) _reminder(e),
           if (r.isOrder && r.steps.isNotEmpty)
             BizCard(p: p, children: [
@@ -421,19 +421,10 @@ class _BizRecordScreenState extends State<BizRecordScreen> {
     return BizCard(p: p, children: [
       if (r.isExpense)
         BizRow(tr('biz_category'), r.category, p: p)
-      else if (r.lines.isEmpty)
-        Text(tr('biz_no_price'),
-            style: TextStyle(fontSize: 14, color: p.textSoft))
-      else
-        for (final l in r.lines)
-          BizRow(
-              l.qty == 1
-                  ? l.name
-                  : '${l.name}\n${fmtQty(l.qty)} × ${money(l.price)}',
-              money(l.sum),
-              p: p),
-      Divider(height: 17, color: p.divider),
-      BizRow(tr('biz_total'), money(r.isExpense ? -r.total : r.total),
+      else if (!r.isOrder)
+        for (final l in r.lines) BizRow(_lineName(r, l), money(l.sum), p: p),
+      if (!r.isOrder) Divider(height: 17, color: p.divider),
+      BizRow(tr(r.isOrder ? 'biz_client_pays' : 'biz_total'), money(r.isExpense ? -r.total : r.total),
           p: p, bold: true, color: r.isExpense ? p.moneyOut : null),
       for (final pay in r.pays)
         BizRow(
@@ -451,23 +442,37 @@ class _BizRecordScreenState extends State<BizRecordScreen> {
     ]);
   }
 
-  /// Own spending on the order; never part of the receipt.
-  Widget _costs(Entry e, Chat chat) {
+  String _lineName(BizRecord r, BizLine l) => l.qty == 1
+      ? l.name
+      : '${l.name}\n${fmtQty(l.qty)} × ${fmtMoney(l.price, r.currency)}';
+
+  /// The order through the owner's eyes: minus is spent, plus is earned.
+  Widget _estimate(Entry e, Chat chat) {
     final p = _m.p;
     final r = e.biz!;
     String money(int v) => fmtMoney(v, r.currency);
     return BizCard(p: p, children: [
-      BizLabel(_tr('biz_costs'), p: p),
-      for (final l in r.costs) BizRow(l.name, money(-l.sum), p: p),
+      BizLabel(_tr('biz_lines'), p: p),
+      if (r.lines.isEmpty)
+        Text(_tr('biz_no_price'),
+            style: TextStyle(fontSize: 14, color: p.textSoft)),
+      for (final l in r.lines)
+        BizRow(
+            _lineName(r, l),
+            l.cost
+                ? money(-l.sum)
+                : '${l.sum > 0 ? '+' : ''}${money(l.sum)}',
+            p: p,
+            color: l.cost || l.sum < 0 ? p.moneyOut : p.moneyIn),
       if (!r.isClosed)
         TextButton.icon(
           style: TextButton.styleFrom(
               padding: EdgeInsets.zero, alignment: Alignment.centerLeft),
           onPressed: () => _edit(e, chat),
           icon: Icon(Icons.add, size: 19, color: p.link),
-          label: Text(_tr('biz_add_part'), style: TextStyle(color: p.link)),
+          label: Text(_tr('biz_add_line'), style: TextStyle(color: p.link)),
         ),
-      if (r.total > 0 || r.spent > 0) ...[
+      if (r.lines.isNotEmpty) ...[
         Divider(height: 17, color: p.divider),
         BizRow(_tr('biz_earned'), money(r.earned),
             p: p, bold: true, color: r.earned < 0 ? p.moneyOut : p.moneyIn),

@@ -546,9 +546,10 @@ class _BizChatScreenState extends State<BizChatScreen> {
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             child: Row(
               children: [
-                stat('biz_received_today', st.income, p.moneyIn),
+                stat('biz_net_today', st.earned,
+                    st.earned < 0 ? p.moneyOut : p.moneyIn),
                 const SizedBox(width: 8),
-                stat('biz_spent_today', st.spent, p.moneyOut),
+                stat('biz_costs', st.spent, p.moneyOut),
                 const SizedBox(width: 8),
                 stat('biz_owed', debt, p.moneyDue),
               ],

@@ -57,18 +57,55 @@ class BizOrderSheet extends StatefulWidget {
   State<BizOrderSheet> createState() => _BizOrderSheetState();
 }
 
-class _PartCtrl {
-  _PartCtrl([String name = '', int price = 0, this.ts])
-      : name = TextEditingController(text: name),
-        price =
-            TextEditingController(text: price == 0 ? '' : plainMoney(price));
+class _LineCtrl {
+  _LineCtrl({required this.cost, this.old})
+      : name = TextEditingController(text: old == null ? '' : _name(old)),
+        price = TextEditingController(
+            text: old == null || old.sum == 0 ? '' : plainMoney(old.sum));
 
-  /// When it was bought; null for a part added just now.
-  final int? ts;
+  static String _name(BizLine l) =>
+      l.qty == 1 ? l.name : '${l.name} × ${fmtQty(l.qty)}';
+
+  /// The saved line; null for one added just now.
+  final BizLine? old;
   final TextEditingController name;
   final TextEditingController price;
 
+  /// Minus: money spent. Plus: money earned.
+  bool cost;
+
   bool get isEmpty => name.text.trim().isEmpty && price.text.trim().isEmpty;
+
+  /// The amount was not touched. Keeps sums that cannot be typed: an order
+  /// of 1.32.2 done at a loss has a negative line.
+  bool get _same => old != null && price.text == plainMoney(old!.sum);
+
+  /// Null when the text is not an amount.
+  int? get sum => _same
+      ? old!.sum
+      : price.text.trim().isEmpty
+          ? 0
+          : parseMoney(price.text);
+
+  BizLine toLine(String fallback, int now, int created) {
+    final ts = cost
+        ? (old == null || !old!.cost ? now : old!.ts ?? created)
+        : null;
+    final text = name.text.trim();
+    if (_same && text == _name(old!)) {
+      return BizLine(
+          name: old!.name,
+          qty: old!.qty,
+          price: old!.price,
+          cost: cost,
+          ts: ts);
+    }
+    return BizLine(
+        name: text.isEmpty ? fallback : text,
+        price: sum ?? 0,
+        cost: cost,
+        ts: ts);
+  }
 
   void dispose() {
     name.dispose();
@@ -81,13 +118,12 @@ class _BizOrderSheetState extends State<BizOrderSheet> {
   late final String _currency =
       widget.entry?.biz?.currency ?? _set.currency ?? 'RUB';
   late final _title = TextEditingController(text: widget.title);
-  final _price = TextEditingController();
   final _client = TextEditingController();
   final _phone = TextEditingController();
   final _prepay = TextEditingController();
   final _details = TextEditingController();
-  final _parts = <_PartCtrl>[];
-  final _gone = <_PartCtrl>[];
+  final _lines = <_LineCtrl>[];
+  final _gone = <_LineCtrl>[];
   late String _method = _set.methodsOf(_tr).first;
   DateTime? _due;
   final _photos = <String>[];
@@ -109,12 +145,8 @@ class _BizOrderSheetState extends State<BizOrderSheet> {
       _phone.text = r.phone;
       _details.text = r.details;
       _photos.addAll(r.photos);
-      if (r.total > 0) _price.text = plainMoney(r.total);
-      for (final l in r.costs) {
-        _parts.add(_PartCtrl(
-            l.qty == 1 ? l.name : '${l.name} × ${fmtQty(l.qty)}',
-            l.sum,
-            l.ts ?? widget.entry!.ts));
+      for (final l in r.lines) {
+        _lines.add(_LineCtrl(cost: l.cost, old: l));
       }
       final due = widget.entry!.dueAt;
       if (due != null) _due = DateTime.fromMillisecondsSinceEpoch(due);
@@ -123,15 +155,17 @@ class _BizOrderSheetState extends State<BizOrderSheet> {
     _added.addAll(widget.photos);
     _more = _photos.isNotEmpty || _details.text.isNotEmpty;
     _dirty = widget.photos.isNotEmpty;
-    if (_parts.isEmpty) _parts.add(_PartCtrl());
+    if (_lines.isEmpty) {
+      _lines.addAll([_LineCtrl(cost: true), _LineCtrl(cost: false)]);
+    }
   }
 
   @override
   void dispose() {
-    for (final c in [_title, _price, _client, _phone, _prepay, _details]) {
+    for (final c in [_title, _client, _phone, _prepay, _details]) {
       c.dispose();
     }
-    for (final l in [..._parts, ..._gone]) {
+    for (final l in [..._lines, ..._gone]) {
       l.dispose();
     }
     super.dispose();
@@ -139,9 +173,11 @@ class _BizOrderSheetState extends State<BizOrderSheet> {
 
   void _touch([String? _]) => setState(() => _dirty = true);
 
-  int get _clientPays => parseMoney(_price.text) ?? 0;
-  int get _spent =>
-      _parts.fold(0, (s, l) => s + (parseMoney(l.price.text) ?? 0));
+  String _lineLabel(bool cost) => _tr(cost ? 'biz_part' : 'biz_work');
+
+  int get _total => _lines.fold(0, (s, l) => s + (l.sum ?? 0));
+  int get _earned =>
+      _lines.fold(0, (s, l) => s + (l.cost ? 0 : l.sum ?? 0));
 
   // ---------------- due date ----------------
 
@@ -234,20 +270,12 @@ class _BizOrderSheetState extends State<BizOrderSheet> {
     final title = _title.text.trim();
     if (title.isEmpty) return fail('biz_need_title');
     final ms = DateTime.now().millisecondsSinceEpoch;
-    final costs = <BizLine>[];
-    for (final l in _parts) {
+    final lines = <BizLine>[];
+    for (final l in _lines) {
       if (l.isEmpty) continue;
-      final empty = l.price.text.trim().isEmpty;
-      final price = empty ? 0 : parseMoney(l.price.text);
-      if (price == null) return fail('biz_bad_amount');
-      final name = l.name.text.trim();
-      costs.add(BizLine(
-          name: name.isEmpty ? _tr('biz_part') : name,
-          price: price,
-          ts: l.ts ?? ms));
+      if (l.sum == null) return fail('biz_bad_amount');
+      lines.add(l.toLine(_lineLabel(l.cost), ms, widget.entry?.ts ?? ms));
     }
-    final price = _price.text.trim().isEmpty ? 0 : parseMoney(_price.text);
-    if (price == null) return fail('biz_bad_amount');
     if (_set.requireClient && _client.text.trim().isEmpty) {
       return fail('biz_need_client');
     }
@@ -279,16 +307,8 @@ class _BizOrderSheetState extends State<BizOrderSheet> {
       ..details = _details.text.trim()
       ..client = _client.text.trim()
       ..phone = _phone.text.trim()
-      ..costs = costs
+      ..lines = lines
       ..photos = List.of(_photos);
-
-    // An untouched price keeps the item list of an older order.
-    if (price != r.total) {
-      r.lines = [
-        if (price > 0)
-          BizLine(name: _tr('biz_work'), price: price, work: true),
-      ];
-    }
 
     Entry e;
     if (live != null) {
@@ -415,17 +435,15 @@ class _BizOrderSheetState extends State<BizOrderSheet> {
                         maxLength: 160,
                         key: const ValueKey('biz-title')),
                     gap,
-                    field(_price, tr('biz_client_price'),
-                        money: true, key: const ValueKey('biz-price')),
-                    gap,
-                    BizLabel(tr('biz_costs'), p: p),
-                    for (var i = 0; i < _parts.length; i++) _partRow(i, field),
+                    BizLabel(tr('biz_lines'), p: p),
+                    for (var i = 0; i < _lines.length; i++) _lineRow(i, field),
                     Align(
                       alignment: Alignment.centerLeft,
                       child: TextButton.icon(
-                        onPressed: () => setState(() => _parts.add(_PartCtrl())),
+                        onPressed: () => setState(
+                            () => _lines.add(_LineCtrl(cost: true))),
                         icon: Icon(Icons.add, size: 19, color: p.link),
-                        label: Text(tr('biz_add_part'),
+                        label: Text(tr('biz_add_line'),
                             style: TextStyle(
                                 color: p.link, fontWeight: FontWeight.w600)),
                       ),
@@ -506,23 +524,27 @@ class _BizOrderSheetState extends State<BizOrderSheet> {
                           mainAxisSize: MainAxisSize.min,
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(tr('biz_earned'),
+                            Text(tr('biz_client_pays'),
                                 style:
                                     TextStyle(fontSize: 12, color: p.textSoft)),
                             FittedBox(
                               fit: BoxFit.scaleDown,
-                              child: Text(
-                                  _clientPays == 0
-                                      ? '—'
-                                      : fmtMoney(
-                                          _clientPays - _spent, _currency),
+                              child: Text(fmtMoney(_total, _currency),
                                   style: TextStyle(
                                       fontSize: 22,
                                       fontWeight: FontWeight.w700,
-                                      color: _clientPays > 0 &&
-                                              _clientPays < _spent
+                                      color: p.text)),
+                            ),
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                  '${tr('biz_earned')}: '
+                                  '${fmtMoney(_earned, _currency)}',
+                                  style: TextStyle(
+                                      fontSize: 13,
+                                      color: _earned < 0
                                           ? p.moneyOut
-                                          : p.text)),
+                                          : p.moneyIn)),
                             ),
                           ],
                         ),
@@ -546,32 +568,47 @@ class _BizOrderSheetState extends State<BizOrderSheet> {
     );
   }
 
-  Widget _partRow(
+  Widget _lineRow(
       int i,
       Widget Function(TextEditingController, String, {bool money, int? maxLength})
           field) {
-    final l = _parts[i];
+    final p = widget.model.p;
+    final l = _lines[i];
+    final color = l.cost ? p.moneyOut : p.moneyIn;
     return Padding(
       key: ObjectKey(l),
       padding: const EdgeInsets.only(bottom: 8),
       child: Row(
         children: [
+          IconButton(
+            style: IconButton.styleFrom(
+                backgroundColor: color.withValues(alpha: .14),
+                foregroundColor: color,
+                minimumSize: const Size(44, 44)),
+            tooltip: _tr(l.cost ? 'biz_sign_minus' : 'biz_sign_plus'),
+            onPressed: () => setState(() {
+              l.cost = !l.cost;
+              _dirty = true;
+            }),
+            icon: Icon(l.cost ? Icons.remove : Icons.add, size: 22),
+          ),
+          const SizedBox(width: 8),
           Expanded(
-              flex: 5, child: field(l.name, _tr('biz_part'), maxLength: 80)),
+              flex: 4, child: field(l.name, _lineLabel(l.cost), maxLength: 80)),
           const SizedBox(width: 8),
           Expanded(flex: 3, child: field(l.price, _tr('biz_price'), money: true)),
-          if (_parts.length > 1)
+          // An empty line is not saved, so the first two need no button.
+          if (_lines.length > 2)
             SizedBox(
-              width: 36,
+              width: 32,
               child: IconButton(
                 padding: EdgeInsets.zero,
                 tooltip: _tr('delete'),
                 onPressed: () => setState(() {
-                  _gone.add(_parts.removeAt(i));
+                  _gone.add(_lines.removeAt(i));
                   _dirty = true;
                 }),
-                icon: Icon(Icons.close,
-                    size: 19, color: widget.model.p.textSoft),
+                icon: Icon(Icons.close, size: 19, color: p.textSoft),
               ),
             ),
         ],
