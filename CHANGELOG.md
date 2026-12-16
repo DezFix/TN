@@ -4,6 +4,24 @@ All notable TN releases. The newest section is shown to users inside the
 app ("What's new" dialog) — keep entries user-facing and concise.
 Everything published here goes to GitHub in English only.
 
+## [1.32.1] - 2026-12-16
+
+### New
+
+- **Business chat is simpler, orders only:** type what has to be done and tap send, and an order form opens, like in a tasks chat: parts with prices, price of work, deadline, client. Only the title is required
+- **Dictate an order:** tap the microphone, speak, tap the check mark, and the form opens with the title filled in. Speech is recognised on your device; the AI model (about 150 MB) is downloaded once
+- **Simpler report:** money received, how much of the closed orders was work and how much parts, and who owes you
+
+### Changes
+
+- The Sale and Expense buttons, the filter row and quick entry are gone. Sales and expenses you already recorded can still be opened and deleted
+
+### Fixes
+
+- **Dictation in chats and tasks:** on Android 11 and newer the app could not find the phone's speech recognition, and errors were not shown
+- The voice AI model is downloaded again if the first download was cut off
+- Input fields in business chat sheets are visible in the dark theme
+
 ## [1.32.0] - 2026-12-16
 
 ### New
