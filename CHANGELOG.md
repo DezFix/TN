@@ -4,6 +4,14 @@ All notable TN releases. The newest section is shown to users inside the
 app ("What's new" dialog) — keep entries user-facing and concise.
 Everything published here goes to GitHub in English only.
 
+## [1.32.4] - 2026-12-16
+
+### Changes
+
+- **Flexible lines in an order:** the suggested part and work lines can both be removed, so an order can have only work, only parts or neither
+- **Costs at your own expense:** tap the sign of a line and choose "at my expense". The client does not pay for it and does not see it in the receipt, and it lowers your earnings
+- **Free jobs:** work with a price of 0 is saved, and the order shows 0 in the feed
+
 ## [1.32.3] - 2026-12-16
 
 ### Changes
