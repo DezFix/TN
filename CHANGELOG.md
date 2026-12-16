@@ -4,6 +4,15 @@ All notable TN releases. The newest section is shown to users inside the
 app ("What's new" dialog) — keep entries user-facing and concise.
 Everything published here goes to GitHub in English only.
 
+## [1.32.2] - 2026-12-16
+
+### Changes
+
+- **Parts are your expenses now:** in a business order you enter the full price for the client and, separately, what you spent on parts. The app shows your earnings. Parts are no longer added to the client's bill and are not in the receipt
+- **Report:** your earnings for the period, money received and money spent on parts. The CSV export has expenses and earnings too
+- The totals above the feed also show what you spent today
+- Orders made in 1.32.1 with a price of work are converted: the client's total and debt stay the same, and the parts become expenses. Orders with parts only are left as they were
+
 ## [1.32.1] - 2026-12-16
 
 ### New
