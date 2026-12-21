@@ -4,6 +4,18 @@ All notable TN releases. The newest section is shown to users inside the
 app ("What's new" dialog) — keep entries user-facing and concise.
 Everything published here goes to GitHub in English only.
 
+## [1.32.5] - 2026-12-21
+
+### New
+
+- **Dictation in every chat:** tap the microphone, speak, tap the check mark. In notes and kanban the text waits in the input field, in tasks and business chats the form opens. Speech is recognised on your device by the same AI model everywhere, up to 3 minutes at a time
+- **Task text in the form:** when you create a task, its text is shown in the form and can be corrected before saving
+
+### Changes
+
+- The phone's own speech recognition is no longer used. The AI model (about 150 MB) is downloaded once, if you do not have it yet
+- Voice messages work as before: hold the microphone
+
 ## [1.32.4] - 2026-12-16
 
 ### Changes
