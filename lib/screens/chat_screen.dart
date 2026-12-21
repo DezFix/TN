@@ -25,8 +25,8 @@ import '../src/reminders.dart';
 import '../src/rss.dart';
 import '../src/share_service.dart';
 import '../src/sound.dart';
-import '../src/speech_service.dart';
 import '../src/voice_ai.dart';
+import '../src/voice_input.dart';
 import '../src/theme.dart';
 import '../src/undo.dart';
 import '../src/undo_toast.dart';
@@ -144,9 +144,12 @@ class _ChatScreenState extends State<_NotesChatScreen> {
   Duration? _playDur;
 
   // ── Мини-ИИ голос→текст (локально) ──
-  bool _dictating = false;
+  late final _voice = VoiceInput(
+    widget.model,
+    onText: _onDictated,
+    onMessage: (key) => _toast(widget.model.tr(key)),
+  );
   bool _locked = false;
-  String _dictationText = '';
   final Map<String, String> _transcribed = {};
   final Map<String, bool> _transcribing = {};
   final Map<String, int> _transcribeProgress = {};
@@ -306,7 +309,7 @@ class _ChatScreenState extends State<_NotesChatScreen> {
     _recorder.dispose().catchError((_) {});
     _recordTimer?.cancel();
     _ampSub?.cancel();
-    if (_dictating) SpeechService.cancel();
+    _voice.dispose();
     for (final r in _recognizers.values) {
       r.dispose();
     }
@@ -443,6 +446,7 @@ class _ChatScreenState extends State<_NotesChatScreen> {
       showPriority: true,
       // A text note "with a date" is a reminder, so only tasks may skip it.
       allowNoDate: _isTaskLike,
+      text: _text,
     );
     if (res == null) return null;
     return (
@@ -478,11 +482,14 @@ class _ChatScreenState extends State<_NotesChatScreen> {
   /// recurrence and priority. In note chats it creates a text entry with a
   /// reminder (notification only, not shown in the widget).
   Future<void> _sendTextWithDate() async {
-    final text = _text.text.trim();
-    if (text.isEmpty || _pendingImagePath != null) return;
+    final typed = _text.text.trim();
+    if (typed.isEmpty || _pendingImagePath != null) return;
     HapticFeedback.mediumImpact();
     final sched = await _pickTaskSchedule();
     if (!mounted || sched == null) return;
+    // The form can correct the text; an emptied one keeps what was typed.
+    final edited = _text.text.trim();
+    final text = edited.isEmpty ? typed : edited;
     final isTaskLike = _isTaskLike;
     final entry = Entry(
       id: uid('e'),
@@ -777,7 +784,7 @@ class _ChatScreenState extends State<_NotesChatScreen> {
   }
 
   Future<void> _beginRecord() async {
-    if (_recording || _finishing) return;
+    if (_recording || _finishing || _voice.busy) return;
     try {
       final ok = await _recorder.hasPermission();
       if (!ok) {
@@ -929,84 +936,19 @@ class _ChatScreenState extends State<_NotesChatScreen> {
     } catch (_) {}
   }
 
-  // ── Мини-ИИ: локальное распознавание речи → задачи/заметки ──
-  Future<void> _startDictation() async {
-    if (_dictating || _recording) return;
-    HapticFeedback.mediumImpact();
-    final locale = SpeechService.localeFor(widget.model.state.lang);
-    final ok = await SpeechService.init();
-    if (!ok) {
-      if (mounted) _toast(widget.model.tr('ai_unavailable'));
-      return;
-    }
-    setState(() {
-      _dictating = true;
-      _dictationText = '';
-    });
-    final started = await SpeechService.startListening(
-      localeId: locale,
-      onResult: (text, _) {
-        if (!mounted) return;
-        setState(() => _dictationText = text);
-      },
-      onError: () {
-        // Nothing heard, or no offline language pack: do not sit in
-        // "listening" for ever. Text already recognised stays on screen.
-        if (!mounted || !_dictating || _dictationText.trim().isNotEmpty) return;
-        setState(() => _dictating = false);
-        _toast(widget.model.tr('transcribe_failed'));
-      },
+  // ── Dictation: speech -> text, recognised on the device ──
+  void _onDictated(String raw) {
+    final tasks = _isTaskLike;
+    final text = tasks ? voiceTitle(raw) : voiceText(raw);
+    final before = _text.text.trim();
+    final all = before.isEmpty ? text : '$before $text';
+    _text.value = TextEditingValue(
+      text: all,
+      selection: TextSelection.collapsed(offset: all.length),
     );
-    if (!started && mounted) {
-      setState(() => _dictating = false);
-      _toast(widget.model.tr('ai_unavailable'));
-    }
-  }
-
-  Future<void> _stopDictation({bool save = true}) async {
-    if (!_dictating) return;
-    await SpeechService.stop();
-    if (!mounted) return;
-    final text = _dictationText.trim();
-    setState(() => _dictating = false);
-    if (!save || text.isEmpty) {
-      setState(() => _dictationText = '');
-      return;
-    }
-    // Сохраняем как задачу или заметку в зависимости от типа чата — локально.
-    final isTasks = _isTaskLike;
-    final entry = Entry(
-      id: uid('e'),
-      chatId: widget.chatId,
-      type: isTasks ? 'todo' : 'text',
-      ts: DateTime.now().millisecondsSinceEpoch,
-      text: isTasks ? '' : text,
-      items: isTasks ? [TodoItem(id: uid('t'), text: text)] : null,
-      tags: extractTags(text),
-      boardId: _newBoardId(),
-    );
-    widget.model.state.entries.add(entry);
-    await widget.model.save();
-    if (mounted) {
-      setState(() => _dictationText = '');
-      _scrollToBottom();
-      _toast(
-        isTasks
-            ? widget.model.tr('todo_added', [_chat.name])
-            : widget.model.tr('note_created'),
-      );
-    }
-    HapticFeedback.lightImpact();
-  }
-
-  Future<void> _cancelDictation() async {
-    if (!_dictating) return;
-    await SpeechService.cancel();
-    if (!mounted) return;
-    setState(() {
-      _dictating = false;
-      _dictationText = '';
-    });
+    // Tasks: straight to the form, like a typed task. Elsewhere the text waits
+    // in the field, so that it can be corrected before it is sent.
+    if (_chatOrNull?.kind == 'tasks') unawaited(_submitComposer());
   }
 
   // ── Расшифровка голосового сообщения (кнопка на пузыре) ──
@@ -2238,13 +2180,6 @@ class _ChatScreenState extends State<_NotesChatScreen> {
                   right: 0,
                   bottom: 0,
                   child: _buildRecordingPanel(),
-                ),
-              if (_dictating)
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  child: _buildDictationPanel(),
                 ),
             ],
           ),
@@ -4745,7 +4680,11 @@ class _ChatScreenState extends State<_NotesChatScreen> {
         children: [
           if (_pendingImagePath != null) _buildPendingImageBar(model),
           if (_tagQuery != null) _buildTagSuggestions(p),
-          Row(
+          ListenableBuilder(
+            listenable: _voice,
+            builder: (context, _) => _voice.state != VoiceState.idle
+                ? VoiceBar(voice: _voice)
+                : Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               Container(
@@ -4826,7 +4765,11 @@ class _ChatScreenState extends State<_NotesChatScreen> {
                           ),
                         )
                       : GestureDetector(
-                          onTap: _startDictation,
+                          onTap: () {
+                            if (!_recording && !_finishing) {
+                              _voice.start(context);
+                            }
+                          },
                           onLongPressStart: (d) => _beginRecord(),
                           onLongPressMoveUpdate: _onRecDrag,
                           onLongPressEnd: _endRecPress,
@@ -4848,6 +4791,7 @@ class _ChatScreenState extends State<_NotesChatScreen> {
                 },
               ),
             ],
+          ),
           ),
         ],
       ),
@@ -5202,154 +5146,6 @@ class _ChatScreenState extends State<_NotesChatScreen> {
     );
   }
 
-  Widget _buildDictationPanel() {
-    final model = widget.model;
-    final isTasks = _isTaskLike;
-    return Container(
-      padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
-      decoration: BoxDecoration(
-        color: p.bgChat,
-        border: Border(
-          top: BorderSide(color: p.divider.withValues(alpha: 0.6)),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.07),
-            blurRadius: 12,
-            offset: const Offset(0, -2),
-          ),
-        ],
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: p.accent.withValues(alpha: .12),
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(
-                  Icons.auto_awesome_rounded,
-                  color: p.accent,
-                  size: 18,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'AI • ${isTasks ? model.tr('kind_tasks') : model.tr('kind_note')}',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: p.accent,
-                        letterSpacing: .4,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      _dictating
-                          ? model.tr('ai_listening')
-                          : model.tr('todo_done'),
-                      style: TextStyle(fontSize: 12.5, color: p.textSoft),
-                    ),
-                  ],
-                ),
-              ),
-              if (_dictating)
-                SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: p.accent,
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Container(
-            width: double.infinity,
-            constraints: const BoxConstraints(minHeight: 56, maxHeight: 120),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            decoration: BoxDecoration(
-              color: p.bgList,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: p.divider.withValues(alpha: .5)),
-            ),
-            child: _dictationText.isEmpty
-                ? Text(
-                    model.tr('ai_speak_hint'),
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: p.textFaint,
-                      fontStyle: FontStyle.italic,
-                    ),
-                  )
-                : Text(
-                    _dictationText,
-                    style: TextStyle(fontSize: 14, color: p.text, height: 1.35),
-                  ),
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              TextButton.icon(
-                onPressed: _cancelDictation,
-                icon: Icon(Icons.close, size: 18, color: p.textSoft),
-                label: Text(
-                  model.tr('cancel'),
-                  style: TextStyle(color: p.textSoft),
-                ),
-              ),
-              const Spacer(),
-              OutlinedButton(
-                style: OutlinedButton.styleFrom(
-                  side: BorderSide(color: p.divider),
-                ),
-                onPressed: _dictating
-                    ? null
-                    : () => _stopDictation(save: false),
-                child: Text(model.tr('rec_cancel')),
-              ),
-              const SizedBox(width: 8),
-              FilledButton.icon(
-                style: FilledButton.styleFrom(backgroundColor: p.accent),
-                icon: Icon(
-                  isTasks ? Icons.checklist : Icons.note_add,
-                  size: 18,
-                  color: Colors.white,
-                ),
-                label: Text(
-                  isTasks ? model.tr('todo_add') : model.tr('save'),
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                onPressed: (_dictationText.trim().isEmpty && !_dictating)
-                    ? null
-                    : () => _stopDictation(save: true),
-              ),
-            ],
-          ),
-          Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Text(
-              model.tr('ai_local_hint'),
-              style: TextStyle(fontSize: 10, color: p.textFaint),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 }
 
 class _LiveWaveform extends StatelessWidget {

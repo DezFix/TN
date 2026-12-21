@@ -1875,6 +1875,9 @@ Future<SchedulePick?> showScheduleSheet(
   int initialPriority = 0,
   bool showPriority = false,
   bool allowNoDate = false,
+
+  /// Text of the new entry, to check and correct before saving.
+  TextEditingController? text,
 }) {
   final p = model.p;
   final tr = model.tr;
@@ -1946,7 +1949,9 @@ Future<SchedulePick?> showScheduleSheet(
             16,
             12 + MediaQuery.of(ctx).viewInsets.bottom,
           ),
-          child: Column(
+          // Scrolls when the keyboard leaves too little room.
+          child: SingleChildScrollView(
+            child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -1970,6 +1975,29 @@ Future<SchedulePick?> showScheduleSheet(
                 ),
               ),
               const SizedBox(height: 12),
+              if (text != null) ...[
+                TextField(
+                  controller: text,
+                  minLines: 1,
+                  maxLines: 4,
+                  textCapitalization: TextCapitalization.sentences,
+                  style: TextStyle(fontSize: 15, color: p.text),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    hintText: tr('message_hint'),
+                    hintStyle: TextStyle(color: p.textFaint),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(TNRadii.md),
+                      borderSide: BorderSide(color: p.divider),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(TNRadii.md),
+                      borderSide: BorderSide(color: p.accent, width: 1.5),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+              ],
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
@@ -2227,6 +2255,7 @@ Future<SchedulePick?> showScheduleSheet(
                 ],
               ),
             ],
+          ),
           ),
         ),
       ),

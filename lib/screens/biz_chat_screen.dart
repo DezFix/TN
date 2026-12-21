@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:record/record.dart';
 
 import '../src/app_lock.dart';
 import '../src/app_model.dart';
@@ -16,7 +15,7 @@ import '../src/media.dart';
 import '../src/models.dart';
 import '../src/reminders.dart';
 import '../src/theme.dart';
-import '../src/voice_ai.dart';
+import '../src/voice_input.dart';
 import '../src/widgets.dart';
 import 'biz_archive_screen.dart';
 import 'biz_order_sheet.dart';
@@ -51,37 +50,16 @@ class BizChatScreen extends StatefulWidget {
   State<BizChatScreen> createState() => _BizChatScreenState();
 }
 
-enum _Voice { idle, download, record, transcribe }
-
-void _dropFile(String? path) {
-  if (path == null) return;
-  try {
-    File(path).deleteSync();
-  } catch (_) {}
-}
-
-/// Recognised speech as an order title: one line, no final full stop.
-String voiceTitle(String raw) {
-  final t = raw
-      .replaceAll(RegExp(r'\s+'), ' ')
-      .trim()
-      .replaceFirst(RegExp(r'[.…]+$'), '')
-      .trim();
-  return t.isEmpty ? t : t[0].toUpperCase() + t.substring(1);
-}
-
 class _BizChatScreenState extends State<BizChatScreen> {
   final _text = TextEditingController();
   final _list = ScrollController();
   bool _locked = false;
 
-  // Voice -> order title, recognised on the device.
-  AudioRecorder? _recorder;
-  Timer? _recTimer;
-  String? _recPath;
-  int _recSec = 0;
-  _Voice _voice = _Voice.idle;
-  double? _progress;
+  late final _voice = VoiceInput(
+    _m,
+    onText: (t) => _order(title: voiceTitle(t)),
+    onMessage: (key) => bizToast(context, _tr(key)),
+  );
 
   AppModel get _m => widget.model;
   Tr get _tr => _m.tr;
@@ -105,18 +83,7 @@ class _BizChatScreenState extends State<BizChatScreen> {
   @override
   void dispose() {
     _m.removeListener(_onModel);
-    _recTimer?.cancel();
-    final rec = _recorder;
-    if (rec != null) {
-      final path = _recPath;
-      unawaited(() async {
-        try {
-          await rec.stop();
-          await rec.dispose();
-        } catch (_) {}
-        _dropFile(path);
-      }());
-    }
+    _voice.dispose();
     _text.dispose();
     _list.dispose();
     super.dispose();
@@ -188,96 +155,6 @@ class _BizChatScreenState extends State<BizChatScreen> {
     } catch (_) {
       if (mounted) bizToast(context, _tr('photo_error'));
     }
-  }
-
-  // ---------------- voice ----------------
-
-  Future<void> _startVoice() async {
-    if (_voice != _Voice.idle) return;
-    HapticFeedback.mediumImpact();
-    if (!await VoiceAi.isModelReady()) {
-      if (!mounted) return;
-      if (!await bizConfirm(
-          context, p, _tr, _tr('biz_ai_ask'), _tr('biz_ai_get'))) {
-        return;
-      }
-      if (!mounted) return;
-      setState(() {
-        _voice = _Voice.download;
-        _progress = null;
-      });
-      final ok = await VoiceAi.ensureModelDownloaded(onProgress: (v) {
-        if (mounted && v - (_progress ?? -1) >= .01) {
-          setState(() => _progress = v);
-        }
-      });
-      if (!mounted) return;
-      setState(() => _voice = _Voice.idle);
-      bizToast(context, _tr(ok ? 'biz_ai_ready' : 'ai_model_missing'));
-      return;
-    }
-    try {
-      final rec = _recorder ??= AudioRecorder();
-      if (!await rec.hasPermission()) {
-        if (mounted) bizToast(context, _tr('record_error'));
-        return;
-      }
-      if (!mounted) return;
-      final path = '${Directory.systemTemp.path}${Platform.pathSeparator}'
-          '${uid('rec')}.m4a';
-      _recPath = path;
-      await rec.start(const RecordConfig(encoder: AudioEncoder.aacLc),
-          path: path);
-      if (!mounted) return;
-      setState(() {
-        _voice = _Voice.record;
-        _recSec = 0;
-      });
-      _recTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-        if (!mounted) return;
-        setState(() => _recSec++);
-        if (_recSec >= 60) unawaited(_stopVoice());
-      });
-    } catch (_) {
-      if (mounted) bizToast(context, _tr('record_error'));
-    }
-  }
-
-  Future<void> _stopVoice({bool cancel = false}) async {
-    if (_voice != _Voice.record) return;
-    _recTimer?.cancel();
-    final use = !cancel && _recSec >= 1;
-    setState(() {
-      _voice = use ? _Voice.transcribe : _Voice.idle;
-      _progress = null;
-    });
-    final path = _recPath;
-    _recPath = null;
-    try {
-      await _recorder?.stop();
-    } catch (_) {}
-    if (!use) {
-      _dropFile(path);
-      if (!cancel && mounted) bizToast(context, _tr('rec_too_short'));
-      return;
-    }
-    final text = await VoiceAi.transcribeFile(
-      path!,
-      appLang: _m.state.lang,
-      detectLanguage: false,
-      onProgress: (v) {
-        if (mounted) setState(() => _progress = v / 100);
-      },
-    );
-    _dropFile(path);
-    if (!mounted) return;
-    setState(() => _voice = _Voice.idle);
-    final title = voiceTitle(text ?? '');
-    if (title.isEmpty) {
-      bizToast(context, _tr('transcribe_failed'));
-      return;
-    }
-    await _order(title: title);
   }
 
   // ---------------- menu ----------------
@@ -778,7 +655,12 @@ class _BizChatScreenState extends State<BizChatScreen> {
           top: false,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(4, 6, 6, 8),
-            child: _voice == _Voice.idle ? _input() : _voiceBar(),
+            child: ListenableBuilder(
+              listenable: _voice,
+              builder: (_, _) => _voice.state == VoiceState.idle
+                  ? _input()
+                  : VoiceBar(voice: _voice),
+            ),
           ),
         ),
       );
@@ -811,61 +693,10 @@ class _BizChatScreenState extends State<BizChatScreen> {
               foregroundColor: Colors.white,
               minimumSize: const Size(46, 46)),
           tooltip: _tr(typed ? 'biz_new_order' : 'biz_dictate'),
-          onPressed: typed ? _send : _startVoice,
+          onPressed: typed ? _send : () => _voice.start(context),
           icon: Icon(typed ? Icons.send : Icons.mic),
         ),
       ],
-    );
-  }
-
-  Widget _voiceBar() {
-    final recording = _voice == _Voice.record;
-    final pct = _progress == null ? '' : ' ${(_progress! * 100).round()}%';
-    final label = switch (_voice) {
-      _Voice.record => '${_tr('ai_listening')}  '
-          '${_recSec ~/ 60}:${(_recSec % 60).toString().padLeft(2, '0')}',
-      _Voice.download => '${_tr('biz_ai_loading')}$pct',
-      _ => '${_tr('ai_transcribing')}$pct',
-    };
-    return ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 48),
-      child: Row(
-        children: [
-          if (recording)
-            IconButton(
-              tooltip: _tr('cancel'),
-              onPressed: () => _stopVoice(cancel: true),
-              icon: Icon(Icons.close, color: p.textSoft),
-            )
-          else
-            Padding(
-              padding: const EdgeInsets.all(14),
-              child: SizedBox(
-                width: 20,
-                height: 20,
-                child: CircularProgressIndicator(
-                    strokeWidth: 2.5, value: _progress, color: p.accent),
-              ),
-            ),
-          if (recording) ...[
-            Icon(Icons.mic, size: 20, color: p.moneyOut),
-            const SizedBox(width: 8),
-          ],
-          Expanded(
-              child:
-                  Text(label, style: TextStyle(fontSize: 15, color: p.text))),
-          if (recording)
-            IconButton.filled(
-              style: IconButton.styleFrom(
-                  backgroundColor: p.accent,
-                  foregroundColor: Colors.white,
-                  minimumSize: const Size(46, 46)),
-              tooltip: _tr('todo_done'),
-              onPressed: _stopVoice,
-              icon: const Icon(Icons.check),
-            ),
-        ],
-      ),
     );
   }
 }

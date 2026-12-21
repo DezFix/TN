@@ -48,7 +48,6 @@ dependencies:
   cryptography: ^2.7.0
   cryptography_flutter: ^2.3.2
   local_auth: ^2.3.0
-  speech_to_text: ^7.3.0
   whisper_ggml: ^2.6.0
 
   flutter_localizations:

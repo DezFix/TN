@@ -20,7 +20,7 @@ A lived-in list looks like a messenger: avatar with icon, name, last message and
 
 Creating a chat picks its name, type, icon and color. Types:
 
-- **Notes** — plain notes: text, photos, voice, files;
+- **Notes** — plain notes: text, photos, voice, files. In every chat you can also dictate text: it is recognised on the device;
 - **Tasks** — tasks with checkboxes, deadlines and repeats;
 - **RSS channel** — read-only feed, new posts arrive as messages;
 - **Kanban** — board with columns (in beta for now, see below);

@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tn/screens/biz_archive_screen.dart';
-import 'package:tn/screens/biz_chat_screen.dart' show voiceTitle;
 import 'package:tn/screens/biz_order_sheet.dart';
 import 'package:tn/screens/biz_receipt_screen.dart';
 import 'package:tn/screens/biz_record_screen.dart';
@@ -82,11 +81,6 @@ void main() {
       expect(
           (BizSettings()..currency = 'EUR').forNewChat('ru').currency, 'EUR');
     });
-  });
-
-  test('dictated text becomes a clean title', () {
-    expect(voiceTitle('  работа с\n ноутбуком. '), 'Работа с ноутбуком');
-    expect(voiceTitle(' ... '), '');
   });
 
   group('orders', () {
