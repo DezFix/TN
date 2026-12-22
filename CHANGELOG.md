@@ -4,6 +4,19 @@ All notable TN releases. The newest section is shown to users inside the
 app ("What's new" dialog) — keep entries user-facing and concise.
 Everything published here goes to GitHub in English only.
 
+## [1.32.6] - 2026-12-22
+
+### Fixes
+
+- **Voice messages:** recording no longer gets stuck when the microphone is released too quickly
+- **Undo:** a restored note appears right away, and a recurring task returns to its kanban column
+- **Reminders:** a postponed reminder no longer rings for a deleted task, forwarded tasks remind on time, and "Done" on Windows silences an order's reminder
+- **Tasks:** text typed without pressing "+" is saved, and the date picker opens for any deadline
+- **Hashtags:** suggestions follow your typing and never show tags from locked chats; tags in tasks and shared files are kept up to date
+- **Backups:** cleanup removes only TN's own archives, the backup password is hidden by default, and notes of deleted chats no longer come back after a sync
+- **Links and RSS:** correct Cyrillic and symbols in link previews, and Atom feeds open the article itself
+- **Kanban widget:** cards from the fourth column onwards are no longer shown in the first one
+
 ## [1.32.5] - 2026-12-21
 
 ### New
