@@ -62,6 +62,7 @@ class ShareIn {
           type: 'image',
           ts: DateTime.now().millisecondsSinceEpoch,
           text: text ?? '',
+          tags: extractTags(text ?? ''),
           media: stored,
           mediaName: name ?? stored,
         );
@@ -74,6 +75,7 @@ class ShareIn {
           type: 'video',
           ts: DateTime.now().millisecondsSinceEpoch,
           text: text ?? '',
+          tags: extractTags(text ?? ''),
           media: stored,
           mediaName: name,
           mediaSize: _fmtSize(size),
@@ -87,6 +89,7 @@ class ShareIn {
           type: 'doc',
           ts: DateTime.now().millisecondsSinceEpoch,
           text: text ?? '',
+          tags: extractTags(text ?? ''),
           media: stored,
           mediaName: name ?? stored,
           mediaSize: _fmtSize(size),

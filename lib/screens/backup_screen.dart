@@ -56,7 +56,6 @@ class _BackupScreenState extends State<BackupScreen> {
       _maxIdx = _maxValues.indexOf(max);
       if (_maxIdx < 0) _maxIdx = 1;
       _encCtrl.text = enc;
-      _showEnc = enc.isNotEmpty;
     });
   }
 

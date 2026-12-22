@@ -239,11 +239,15 @@ class _BizOrderSheetState extends State<BizOrderSheet> {
 
   Future<void> _pickDate() async {
     final now = DateTime.now();
+    final due = _due ?? now;
+    // An old order may be due outside the usual range: the picker would throw.
+    final first = DateTime(now.year - 1);
+    final last = DateTime(now.year + 2, 12, 31);
     final d = await showDatePicker(
       context: context,
-      initialDate: _due ?? now,
-      firstDate: DateTime(now.year - 1),
-      lastDate: DateTime(now.year + 2, 12, 31),
+      initialDate: due,
+      firstDate: due.isBefore(first) ? due : first,
+      lastDate: due.isAfter(last) ? due : last,
     );
     if (d == null || !mounted) return;
     final t = _due;

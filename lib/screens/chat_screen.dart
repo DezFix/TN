@@ -228,17 +228,15 @@ class _ChatScreenState extends State<_NotesChatScreen> {
   void _updateTagQuery() {
     final txt = _text.text;
     final sel = _text.selection.baseOffset;
-    if (sel < 0 || txt.isEmpty) {
-      _tagQuery = null;
-      return;
-    }
-    final before = txt.substring(0, sel);
-    final m = RegExp(r'#([\wа-яёіїєґА-ЯЁІЇЄҐ]*)$').firstMatch(before);
-    if (m != null) {
-      _tagQuery = m.group(1)!.toLowerCase();
-    } else {
-      _tagQuery = null;
-    }
+    final query = sel < 0 || txt.isEmpty
+        ? null
+        : RegExp(r'#([\wа-яёіїєґА-ЯЁІЇЄҐ]*)$')
+              .firstMatch(txt.substring(0, sel))
+              ?.group(1)!
+              .toLowerCase();
+    if (query == _tagQuery) return;
+    _tagQuery = query;
+    if (mounted) setState(() {});
   }
 
   @override
@@ -544,6 +542,7 @@ class _ChatScreenState extends State<_NotesChatScreen> {
       ts: DateTime.now().millisecondsSinceEpoch,
       text: '',
       items: res.items,
+      tags: itemTags(res.items),
       dueAt: res.schedule?.dueAt,
       recurrence: res.schedule?.recurrence,
       recurrenceDays: res.schedule?.recurrenceDays,
@@ -783,20 +782,36 @@ class _ChatScreenState extends State<_NotesChatScreen> {
     await _sendText();
   }
 
+  /// The finger is still on the mic button.
+  bool _recPressed = false;
+
+  /// Between the press and the moment the recorder really runs.
+  bool _recStarting = false;
+
   Future<void> _beginRecord() async {
-    if (_recording || _finishing || _voice.busy) return;
+    if (_recording || _recStarting || _finishing || _voice.busy) return;
+    _recPressed = true;
+    _recStarting = true;
     try {
       final ok = await _recorder.hasPermission();
+      if (!mounted) return;
       if (!ok) {
         _toast(widget.model.tr('record_error'), error: true);
         return;
       }
+      // Released meanwhile, e.g. to answer the permission dialog.
+      if (!_recPressed) return;
       final tmp =
           '${Directory.systemTemp.path}${Platform.pathSeparator}${uid('rec')}.m4a';
       await _recorder.start(
         const RecordConfig(encoder: AudioEncoder.aacLc),
         path: tmp,
       );
+      if (!mounted) {
+        await _recorder.stop();
+        await _deleteTemp(tmp);
+        return;
+      }
       _recordSec = 0;
       _recLevels.clear();
       _dragDx = 0;
@@ -820,8 +835,12 @@ class _ChatScreenState extends State<_NotesChatScreen> {
             });
           });
       setState(() {});
+      // Released before the recorder was up: nobody is left to stop it.
+      if (!_recPressed) await _finishRecord(send: true);
     } catch (_) {
-      _toast(widget.model.tr('record_error'), error: true);
+      if (mounted) _toast(widget.model.tr('record_error'), error: true);
+    } finally {
+      _recStarting = false;
     }
   }
 
@@ -847,6 +866,7 @@ class _ChatScreenState extends State<_NotesChatScreen> {
   }
 
   void _endRecPress(LongPressEndDetails d) {
+    _recPressed = false;
     if (!_recording || _finishing) return;
     if (_recLocked) return; // keep recording while locked
     _finishRecord(send: true);
@@ -1358,7 +1378,10 @@ class _ChatScreenState extends State<_NotesChatScreen> {
             entry: entry,
           );
           if (res == null) return;
+          final prevDue = entry.dueAt;
+          final prevRecurrence = entry.recurrence;
           entry.items = res.items;
+          entry.tags = itemTags(res.items);
           // Обновляем срок/повтор/важность из меню с часами.
           if (res.schedule != null) {
             entry.dueAt = res.schedule!.dueAt;
@@ -1380,6 +1403,9 @@ class _ChatScreenState extends State<_NotesChatScreen> {
             entry.recurrence = null;
             entry.recurrenceDays = null;
             entry.monthDay = null;
+          }
+          if (entry.dueAt != prevDue || entry.recurrence != prevRecurrence) {
+            widget.model.dropEntrySnooze(entry); // new time replaces a postpone
           }
           entry.editedAt = DateTime.now().millisecondsSinceEpoch;
           entry.updatedAt = DateTime.now().millisecondsSinceEpoch;
@@ -1628,6 +1654,8 @@ class _ChatScreenState extends State<_NotesChatScreen> {
       setState(() => _selectedIds.clear());
       _toast(widget.model.tr('forwarded_to', [target.name]));
     }
+    // A forwarded task keeps its deadline, so it needs an alarm of its own.
+    await widget.model.rescheduleAlarms();
   }
 
   Future<void> _saveEdit(Entry entry) async {
@@ -4235,6 +4263,7 @@ class _ChatScreenState extends State<_NotesChatScreen> {
     final items = entry.items ??= <TodoItem>[];
     final prevDone = {for (final i in items) i.id: i.done};
     final prevDue = entry.dueAt;
+    final prevBoard = entry.boardId;
     if (!toggleTodoCascade(items, item.id)) {
       _toast(widget.model.tr('finish_subtasks'));
       return;
@@ -4263,6 +4292,7 @@ class _ChatScreenState extends State<_NotesChatScreen> {
           i.done = prevDone[i.id] ?? i.done;
         }
         entry.dueAt = prevDue;
+        entry.boardId = prevBoard;
         entry.updatedAt = DateTime.now().millisecondsSinceEpoch;
         unawaited(() async {
           await widget.model.save();
@@ -4425,6 +4455,7 @@ class _ChatScreenState extends State<_NotesChatScreen> {
         );
       }
     }
+    entry.tags = itemTags(items);
     // Without a fresh stamp the next cloud merge took the old copy back.
     entry.updatedAt = DateTime.now().millisecondsSinceEpoch;
     await model.save();
@@ -4766,14 +4797,19 @@ class _ChatScreenState extends State<_NotesChatScreen> {
                         )
                       : GestureDetector(
                           onTap: () {
-                            if (!_recording && !_finishing) {
+                            if (!_recording &&
+                                !_recStarting &&
+                                !_finishing) {
                               _voice.start(context);
                             }
                           },
                           onLongPressStart: (d) => _beginRecord(),
                           onLongPressMoveUpdate: _onRecDrag,
                           onLongPressEnd: _endRecPress,
-                          onLongPressCancel: () => _finishRecord(send: true),
+                          onLongPressCancel: () {
+                            _recPressed = false;
+                            _finishRecord(send: true);
+                          },
                           child: Container(
                             width: 46,
                             height: 46,
@@ -4838,7 +4874,7 @@ class _ChatScreenState extends State<_NotesChatScreen> {
     // Collect all tags, filter by _tagQuery, show up to 8.
     final all = <String, int>{};
     final trashed = widget.model.state.chats
-        .where((c) => c.isTrashed)
+        .where((c) => c.isTrashed || ChatLock.isHidden(c.id, c.folderId))
         .map((c) => c.id)
         .toSet();
     for (final e in widget.model.state.entries) {

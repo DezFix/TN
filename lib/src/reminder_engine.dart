@@ -206,7 +206,7 @@ class ReminderEngine {
           // key format here is `<dueKey>|<minutes|done>`; rebuild the due key.
           final dueKey = parts.sublist(0, parts.length - 1).join('|');
           if (parts.last == 'done') {
-            _completeDueItem(dueKey);
+            unawaited(completeDueItem(model, dueKey));
             return;
           }
           final minutes = int.tryParse(parts.last);
@@ -236,9 +236,8 @@ class ReminderEngine {
 
   /// "Выполнено" straight from the toast: checks the whole entry (or drops
   /// a custom reminder), then rebuilds alarms so nothing re-fires.
-  Future<void> _completeDueItem(String dueKey) async {
-    final model = _model;
-    if (model == null) return;
+  @visibleForTesting
+  static Future<void> completeDueItem(AppModel model, String dueKey) async {
     final sep = dueKey.lastIndexOf('|');
     final id = sep > 0 ? dueKey.substring(0, sep) : dueKey;
     var hit = false;
@@ -249,6 +248,8 @@ class ReminderEngine {
             it.done = true;
           }
         }
+        // Business order: "done" only silences its pick-up reminder.
+        if (e.type == 'biz') e.dueAt = null;
         // Late completion of a recurring task opens the fresh occurrence
         // right away (same calendar-day semantics as the midnight pass) —
         // otherwise the next reminder waited for a rollover with the app

@@ -287,6 +287,7 @@ class _AgendaScreenState extends State<AgendaScreen> {
     final all = e.items ??= <TodoItem>[];
     final prevDone = {for (final i in all) i.id: i.done};
     final prevDue = e.dueAt;
+    final prevBoard = e.boardId;
     if (!toggleTodoCascade(all, it.id)) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(widget.model.tr('finish_subtasks'))),
@@ -322,6 +323,7 @@ class _AgendaScreenState extends State<AgendaScreen> {
           i.done = prevDone[i.id] ?? i.done;
         }
         e.dueAt = prevDue;
+        e.boardId = prevBoard;
         e.updatedAt = DateTime.now().millisecondsSinceEpoch;
         unawaited(() async {
           await widget.model.save();

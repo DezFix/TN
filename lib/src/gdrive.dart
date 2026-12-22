@@ -289,6 +289,8 @@ class GoogleDriveClient {
     try {
       final uri = Uri.https('www.googleapis.com', '/drive/v3/files', {
         'q': "name = '$name' and trashed=false",
+        // Several devices may each have uploaded a copy: take the newest.
+        'orderBy': 'modifiedTime desc',
         'pageSize': '1',
         'fields': 'files(id,modifiedTime)',
       });

@@ -212,10 +212,10 @@ class RssService {
   static const _cp1251High =
       'ЂЃ‚ѓ„…†‡€‰Љ‹ЊЌЋЏђ‘’“”•–—\u0098™љ›њќћџ\u00a0ЎўЈ¤Ґ¦§Ё©Є«¬\u00ad®Ї°±Ііґµ¶·ё№є»јЅѕї';
 
-  /// Feed text by its declared charset (HTTP header, then the XML prolog).
+  /// Feed or page text by its declared charset (HTTP header, then the XML
+  /// prolog or the HTML meta tag).
   /// Without one UTF-8 is assumed, as XML requires: the http package falls
   /// back to latin-1, which turned Cyrillic feeds into gibberish.
-  @visibleForTesting
   static String decodeFeed(List<int> bytes, String? contentType) {
     final header = RegExp(
       r'charset\s*=\s*"?([\w\-]+)',
@@ -225,7 +225,14 @@ class RssService {
       r'''<\?xml[^>]*encoding\s*=\s*["']([\w\-]+)''',
       caseSensitive: false,
     ).firstMatch(latin1.decode(bytes.take(200).toList()))?.group(1);
-    final charset = (header ?? prolog ?? 'utf-8').toLowerCase();
+    final head = latin1.decode(bytes.take(2048).toList());
+    final meta = head.contains('<?xml')
+        ? null
+        : RegExp(
+            r'''<meta[^>]*charset\s*=\s*["']?\s*([\w\-]+)''',
+            caseSensitive: false,
+          ).firstMatch(head)?.group(1);
+    final charset = (header ?? prolog ?? meta ?? 'utf-8').toLowerCase();
     if (charset == 'windows-1251' || charset == 'cp1251') {
       return String.fromCharCodes([
         for (final b in bytes)
@@ -250,6 +257,25 @@ class RssService {
     'ldquo': '“', 'rdquo': '”', 'lsquo': '‘', 'rsquo': '’', 'copy': '©',
   };
 
+  static final _entity = RegExp(r'&(#x?[0-9a-fA-F]+|\w+);');
+
+  static String _decodeEntity(Match m) {
+    final name = m.group(1)!;
+    if (!name.startsWith('#')) return _entities[name] ?? m.group(0)!;
+    final hex = name.startsWith('#x');
+    final code = int.tryParse(
+      name.substring(hex ? 2 : 1),
+      radix: hex ? 16 : 10,
+    );
+    return code == null || code <= 0 || code > 0x10FFFF
+        ? m.group(0)!
+        : String.fromCharCode(code);
+  }
+
+  /// `&amp;`, `&quot;`, `&#39;`… as plain characters.
+  static String decodeEntities(String s) =>
+      s.replaceAllMapped(_entity, _decodeEntity);
+
   /// Descriptions are usually HTML; the chat shows plain text.
   @visibleForTesting
   static String plainText(String html) => html
@@ -262,22 +288,15 @@ class RssService {
         '\n',
       )
       .replaceAll(RegExp(r'<[a-zA-Z/!][^>]*>'), '')
-      .replaceAllMapped(RegExp(r'&(#x?[0-9a-fA-F]+|\w+);'), (m) {
-        final name = m.group(1)!;
-        if (!name.startsWith('#')) return _entities[name] ?? m.group(0)!;
-        final hex = name.startsWith('#x');
-        final code = int.tryParse(
-          name.substring(hex ? 2 : 1),
-          radix: hex ? 16 : 10,
-        );
-        return code == null || code <= 0 || code > 0x10FFFF
-            ? m.group(0)!
-            : String.fromCharCode(code);
-      })
+      .replaceAllMapped(_entity, _decodeEntity)
       .replaceAll(RegExp(r'[ \t]+'), ' ')
       .replaceAll(RegExp(r' ?\n ?'), '\n')
       .replaceAll(RegExp(r'\n{3,}'), '\n\n')
       .trim();
+
+  @visibleForTesting
+  static List<String> linksOf(String xml) =>
+      [for (final i in _parseItems(XmlDocument.parse(xml))) i.link];
 
   static List<_RssItem> _parseItems(XmlDocument doc) {
     final out = <_RssItem>[];
@@ -322,8 +341,15 @@ class RssService {
       for (final l in entry.findElements('link')) {
         final href = l.getAttribute('href');
         if (href != null && href.isNotEmpty) {
-          link = href;
-          break;
+          // The article itself; "self", "edit", "replies", "enclosure" are
+          // only a fallback when nothing better is given.
+          final rel = l.getAttribute('rel') ?? 'alternate';
+          if (rel == 'alternate') {
+            link = href;
+            break;
+          }
+          if (link.isEmpty) link = href;
+          continue;
         }
         if (l.innerText.trim().isNotEmpty) link = l.innerText.trim();
       }
@@ -379,7 +405,8 @@ class RssService {
   };
 
   @visibleForTesting
-  static int? parseDate(String? raw) {
+  static int? parseDate(String? text) {
+    final raw = text?.trim();
     if (raw == null || raw.isEmpty) return null;
     try {
       return DateTime.parse(raw).millisecondsSinceEpoch;

@@ -11,6 +11,10 @@ import 'models.dart';
 /// user taps Undo, nothing leaks if they don't ([MediaStore.purgeTrash]
 /// cleans abandoned files on later launches).
 class UndoService {
+  /// Snoozes (reminders carrying the entry's id) of deleted entries, kept so
+  /// that Undo can bring them back too.
+  static final Map<String, Reminder> _snoozes = {};
+
   /// Removes [entries] from state (with alarm cancel + media soft-remove).
   /// Returns true when anything was removed.
   static Future<bool> deleteEntries(
@@ -35,6 +39,11 @@ class UndoService {
     }
     model.state.entries.removeWhere((e) => ids.contains(e.id));
     model.state.markDeleted(ids);
+    model.state.reminders.removeWhere((r) {
+      if (!ids.contains(r.id)) return false;
+      _snoozes[r.id] = r;
+      return true;
+    });
     await model.save();
     return true;
   }
@@ -46,6 +55,7 @@ class UndoService {
   ) async {
     if (entries.isEmpty) return;
     for (final e in entries) {
+      final snooze = _snoozes.remove(e.id);
       // Skip if an identical entry reappeared meanwhile (widget/sync).
       if (model.state.entries.any((x) => x.id == e.id)) continue;
       for (final name in e.mediaFiles) {
@@ -54,8 +64,13 @@ class UndoService {
       model.state.unmarkDeleted([e.id]);
       e.updatedAt = DateTime.now().millisecondsSinceEpoch;
       model.state.entries.add(e);
+      if (snooze != null &&
+          !model.state.reminders.any((r) => r.id == snooze.id)) {
+        model.state.reminders.add(snooze);
+      }
     }
     await model.save();
+    model.refresh();
     unawaited(model.rescheduleAlarms());
   }
 }

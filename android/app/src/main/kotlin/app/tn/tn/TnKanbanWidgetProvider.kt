@@ -257,7 +257,7 @@ class TnKanbanWidgetProvider : AppWidgetProvider() {
                     .mapNotNull { it.dueAt }
                     .filter { it > System.currentTimeMillis() }
                     .minOrNull()
-                if (futureDue != null) TnMidnightReceiver.scheduleDueAlarm(context, futureDue)
+                if (futureDue != null) TnMidnightReceiver.scheduleBoardDueAlarm(context, futureDue)
             } catch (_: Exception) {
             }
             applyTransparency(context, views)
@@ -440,8 +440,10 @@ class TnKanbanWidgetProvider : AppWidgetProvider() {
             val active = listOfNotNull(board)
             if (active.isEmpty()) return KbSnapshot(emptyList(), emptyList())
 
-            val columnCount = active.first().columns.size
-                .coerceIn(1, MAX_WIDE_COLUMNS)
+            // Every column of the board: the narrow widget pages through all of
+            // them, the wide one shows the first MAX_WIDE_COLUMNS. Cutting the
+            // list here moved cards of the 4th+ column into the first one.
+            val columnCount = active.first().columns.size.coerceAtLeast(1)
             val defaults = defaultColumns(context, lang)
             val columns = ArrayList<KbColumnDef>(columnCount)
             for (index in 0 until columnCount) {
@@ -558,7 +560,6 @@ class TnKanbanWidgetProvider : AppWidgetProvider() {
                 val board = chat.optJSONArray("board")
                 if (board != null) {
                     for (columnIndex in 0 until board.length()) {
-                        if (columns.size >= MAX_WIDE_COLUMNS) break
                         val column = board.optJSONObject(columnIndex) ?: continue
                         val columnId = stringValue(column, "id").trim()
                         val columnName = stringValue(column, "name").trim()

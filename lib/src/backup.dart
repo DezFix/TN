@@ -145,8 +145,12 @@ class BackupService {
       final files = <File>[];
       await for (final e in d.list()) {
         if (e is! File) continue;
-        final p = e.path;
-        if (p.endsWith('.zip') && p.contains('tn-backup')) files.add(e);
+        // By name: the folder itself may be called "tn-backup" and hold
+        // archives that are not ours.
+        final name = e.path.split(RegExp(r'[/\\]')).last;
+        if (name.endsWith('.zip') && name.startsWith('tn-backup')) {
+          files.add(e);
+        }
       }
       if (files.length <= max) return;
       files.sort(

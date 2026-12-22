@@ -300,6 +300,7 @@ class _TNState extends State<TN> with WidgetsBindingObserver {
       ts: DateTime.now().millisecondsSinceEpoch,
       text: '',
       items: res.items,
+      tags: itemTags(res.items),
       dueAt: res.schedule?.dueAt,
       recurrence: res.schedule?.recurrence,
       recurrenceDays: res.schedule?.recurrenceDays,
@@ -314,6 +315,7 @@ class _TNState extends State<TN> with WidgetsBindingObserver {
     }
     model.state.entries.add(entry);
     await model.save();
+    model.refresh();
     await model.rescheduleAlarms();
     if (!ctx.mounted) return;
     ScaffoldMessenger.of(ctx).showSnackBar(

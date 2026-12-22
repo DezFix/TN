@@ -105,6 +105,8 @@ Future<bool> completeEntryFromJson(String id) async {
         final parsed = Entry.fromJson(Map<String, dynamic>.from(e));
         if (snapCompletedRecurring(parsed, DateTime.now())) {
           e['dueAt'] = parsed.dueAt;
+          // The new occurrence starts in the first kanban column.
+          e.remove('boardId');
           e['updatedAt'] = DateTime.now().millisecondsSinceEpoch;
           final open = <String>[];
           if (items != null) {

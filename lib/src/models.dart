@@ -561,6 +561,10 @@ List<String> extractTags(String text) {
   return tags;
 }
 
+/// Hashtags of a task: they live in its items, not in the entry's text.
+List<String> itemTags(Iterable<TodoItem>? items) =>
+    extractTags((items ?? const []).map((i) => i.text).join('\n'));
+
 /// Time-based id plus 3 random bytes from a secure RNG — two ids created in
 /// the same microsecond can no longer collide (the old millisecond-hex suffix
 /// had very low entropy).

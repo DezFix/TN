@@ -26,6 +26,7 @@ class TnMidnightReceiver : BroadcastReceiver() {
     companion object {
         private const val REQUEST_CODE = 4200
         private const val REQUEST_CODE_DUE = 4201
+        private const val REQUEST_CODE_BOARD_DUE = 4202
 
         fun scheduleNext(context: Context) {
             val cal = Calendar.getInstance().apply {
@@ -41,6 +42,12 @@ class TnMidnightReceiver : BroadcastReceiver() {
         /** One-shot refresh exactly when the nearest task deadline passes. */
         fun scheduleDueAlarm(context: Context, atMillis: Long) {
             scheduleAt(context, atMillis, REQUEST_CODE_DUE)
+        }
+
+        /** Same for the kanban widget: with a shared code the widget updated
+         *  last replaced the other one's earlier refresh. */
+        fun scheduleBoardDueAlarm(context: Context, atMillis: Long) {
+            scheduleAt(context, atMillis, REQUEST_CODE_BOARD_DUE)
         }
 
         private fun scheduleAt(context: Context, atMillis: Long, requestCode: Int) {

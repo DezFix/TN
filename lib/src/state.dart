@@ -272,6 +272,11 @@ class AppState {
     }
   }
 
+  /// Its chat was deleted, or the task it postpones was (and is not back).
+  bool _reminderIsOrphan(Reminder r) =>
+      deleted.containsKey(r.chatId) ||
+      (deleted.containsKey(r.id) && !entries.any((e) => e.id == r.id));
+
   /// Last-write-wins merge of a remote snapshot (cloud backup from another
   /// device). Per-record comparison by `updatedAt` for entries and by
   /// identity for chats/folders/reminders: remote adds what we don't have,
@@ -292,8 +297,10 @@ class AppState {
     if (deleted.isNotEmpty) {
       entries.removeWhere((e) {
         final t = deleted[e.id];
-        return t != null && t >= e.updatedAt;
+        return (t != null && t >= e.updatedAt) ||
+            deleted.containsKey(e.chatId);
       });
+      reminders.removeWhere(_reminderIsOrphan);
       chats.removeWhere((c) => deleted.containsKey(c.id));
       folders.removeWhere((f) => deleted.containsKey(f.id));
     }
@@ -344,6 +351,7 @@ class AppState {
     for (final e in remoteEntries) {
       final t = deleted[e.id];
       if (t != null && t >= e.updatedAt) continue;
+      if (deleted.containsKey(e.chatId)) continue;
       final i = entries.indexWhere((x) => x.id == e.id);
       if (i < 0) {
         entries.add(e);
@@ -355,8 +363,8 @@ class AppState {
     final remoteReminders = _parseRecords(data['reminders'], Reminder.fromJson);
     final now = DateTime.now().millisecondsSinceEpoch;
     for (final r in remoteReminders) {
-      // Already rang, or its chat is gone: nothing left to remind about.
-      if (r.when <= now || deleted.containsKey(r.chatId)) continue;
+      // Already rang, or its chat or task is gone: nothing to remind about.
+      if (r.when <= now || _reminderIsOrphan(r)) continue;
       if (!reminders.any((x) => x.id == r.id)) {
         reminders.add(r);
       }

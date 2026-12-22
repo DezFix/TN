@@ -1,5 +1,8 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:http/http.dart' as http;
+
+import 'rss.dart';
 
 /// Lightweight fetcher for OpenGraph / Twitter Card metadata that renders
 /// compact link-preview cards beneath messages containing URLs.
@@ -42,8 +45,11 @@ class LinkPreview {
       }).timeout(const Duration(seconds: 6));
       if (resp.statusCode < 200 || resp.statusCode >= 400) return null;
 
-      final html = resp.body;
-      final data = _parse(html, uri.host);
+      final html = RssService.decodeFeed(
+        resp.bodyBytes,
+        resp.headers['content-type'],
+      );
+      final data = parse(html, uri);
       if (data != null) {
         _cache[url] = _Entry(data);
         while (_cache.length > _cacheLimit) {
@@ -57,7 +63,9 @@ class LinkPreview {
   }
 
   /// Parse og:/twitter meta tags from raw HTML.
-  static LinkPreviewData? _parse(String html, String host) {
+  @visibleForTesting
+  static LinkPreviewData? parse(String html, Uri page) {
+    final host = page.host;
     String? og(String prop) {
       final esc = RegExp.escape(prop);
       // Match both " and ' as attribute delimiters.
@@ -77,10 +85,18 @@ class LinkPreview {
     final img = og('og:image') ?? og('twitter:image');
 
     if (title == null && desc == null) return null;
+    String? image;
+    if (img != null && img.trim().isNotEmpty) {
+      try {
+        image = page
+            .resolve(RssService.decodeEntities(img).trim())
+            .toString();
+      } catch (_) {}
+    }
     return LinkPreviewData(
-      title: title ?? host,
-      description: desc ?? '',
-      imageUrl: img?.isNotEmpty == true ? img : null,
+      title: title == null ? host : RssService.decodeEntities(title),
+      description: RssService.decodeEntities(desc ?? ''),
+      imageUrl: image,
       domain: host,
     );
   }

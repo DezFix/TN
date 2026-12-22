@@ -1516,6 +1516,7 @@ Future<TodoEditorResult?> showTodoEditorDialog(
                         ),
                       ),
                       onPressed: () {
+                        addItem(); // typed, but "+" was not pressed
                         final cleaned = items
                             .where((i) => i.text.trim().isNotEmpty)
                             .toList();
@@ -1911,11 +1912,14 @@ Future<SchedulePick?> showScheduleSheet(
   String two(int v) => v.toString().padLeft(2, '0');
 
   Future<void> editDate() async {
+    // An old or far deadline must stay inside the range, or the picker throws.
+    final first = DateTime.now().subtract(const Duration(days: 365));
+    final last = DateTime.now().add(const Duration(days: 365 * 2));
     final d = await showDatePicker(
       context: context,
       initialDate: dt,
-      firstDate: DateTime.now().subtract(const Duration(days: 365)),
-      lastDate: DateTime.now().add(const Duration(days: 365 * 2)),
+      firstDate: dt.isBefore(first) ? dt : first,
+      lastDate: dt.isAfter(last) ? dt : last,
     );
     if (d == null) return;
     dt = DateTime(d.year, d.month, d.day, dt.hour, dt.minute);
