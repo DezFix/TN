@@ -4,7 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'theme.dart';
 
-const _kofiUrl = 'https://ko-fi.com/k_k';
+const _kofiUrl = 'https://ko-fi.com/dezfix';
 const _firstLaunchKey = 'tn-first-launch';
 const _dismissedKey = 'tn-support-banner-dismissed';
 const _dismissedTimeKey = 'tn-support-banner-dismissed-time';

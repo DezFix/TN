@@ -1,8 +1,8 @@
 # TN — notes that feel like a Telegram chat
 
-[![Sponsor](https://img.shields.io/badge/Sponsor%20me-ko--fi-ff5e5b?logo=kofi&logoColor=white)](https://ko-fi.com/k_k)
+[![Sponsor](https://img.shields.io/badge/Sponsor%20me-ko--fi-ff5e5b?logo=kofi&logoColor=white)](https://ko-fi.com/dezfix)
 
-TN is a conversation with yourself: topic chats instead of folders, messages instead of files. Ideas, to-do lists, photos, voice notes — sorted by topic, with reminders and `#tags`. Notes and media are stored locally. The app checks GitHub for updates, can fetch RSS and link previews, and sends anonymous crash reports to Bugsink unless crash reporting is disabled. [Support the project — ko-fi.com/k_k](https://ko-fi.com/k_k)
+TN is a conversation with yourself: topic chats instead of folders, messages instead of files. Ideas, to-do lists, photos, voice notes — sorted by topic, with reminders and `#tags`. Notes and media are stored locally. The app checks GitHub for updates, can fetch RSS and link previews, and sends anonymous crash reports to Bugsink unless crash reporting is disabled. [Support the project — ko-fi.com/dezfix](https://ko-fi.com/dezfix)
 
 > Screenshots below are in English (the interface language is switchable in Settings). Some older screenshots do not yet show every beta feature, including Kanban.
 
@@ -146,7 +146,7 @@ Release signing is read from `android/key.properties` or the `TN_*` CI environme
 
 ## Support
 
-TN is free and ad-free forever, developed on donations: **https://ko-fi.com/k_k** (also GitHub Sponsors).
+TN is free and ad-free forever, developed on donations: **https://ko-fi.com/dezfix** (also GitHub Sponsors).
 
 ## License
 

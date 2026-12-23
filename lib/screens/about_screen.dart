@@ -32,10 +32,10 @@ class _AboutScreenState extends State<AboutScreen> {
   Future<void> _openKofi() async {
     var opened = false;
     try {
-      opened = await launchUrl(Uri.parse('https://ko-fi.com/k_k'),
+      opened = await launchUrl(Uri.parse('https://ko-fi.com/dezfix'),
           mode: LaunchMode.externalApplication);
     } catch (_) {}
-    if (!opened) _toast('ko-fi.com/k_k • ${tr('support')}');
+    if (!opened) _toast('ko-fi.com/dezfix • ${tr('support')}');
   }
 
   /// Renders the latest GitHub release body as a markdown sheet; falls back

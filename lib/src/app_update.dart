@@ -18,7 +18,7 @@ import 'updater.dart';
 /// Installed version, kept in sync with pubspec.yaml.
 const appBuildVersion = '1.32.6';
 
-const _kofiUrl = 'https://ko-fi.com/k_k';
+const _kofiUrl = 'https://ko-fi.com/dezfix';
 const _repoReleases =
     'https://api.github.com/repos/DezFix/TN/releases?per_page=30';
 const repoPageUrl = 'https://github.com/DezFix/TN/releases/latest';
@@ -441,7 +441,7 @@ Future<void> showReleaseDialog(
                             content: Text(
                               opened
                                   ? model.tr('support')
-                                  : 'ko-fi.com/k_k • ${model.tr('support')}',
+                                  : 'ko-fi.com/dezfix • ${model.tr('support')}',
                             ),
                           ),
                         );
