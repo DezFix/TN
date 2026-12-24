@@ -1,8 +1,10 @@
 # Changelog
 
+**English** · [Русский](CHANGELOG.ru.md)
+
 All notable TN releases. The newest section is shown to users inside the
-app ("What's new" dialog) — keep entries user-facing and concise.
-Everything published here goes to GitHub in English only.
+app ("What's new" dialog) — keep entries user-facing and concise, and add
+the same section to the Russian copy.
 
 ## [1.32.6] - 2026-12-22
 
