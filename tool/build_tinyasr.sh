@@ -45,7 +45,8 @@ case "${1:-}" in
       cp "target/$1/release/libtinyasr.so" "$ROOT/android/app/src/main/jniLibs/$3/"
     }
     one aarch64-linux-android aarch64-linux-android arm64-v8a
-    one armv7-linux-androideabi armv7a-linux-androideabi armeabi-v7a
+    # The 32-bit kernels need NEON, which the plain armv7 target leaves out.
+    one thumbv7neon-linux-androideabi armv7a-linux-androideabi armeabi-v7a
     one x86_64-linux-android x86_64-linux-android x86_64
     ;;
   *)
