@@ -30,7 +30,7 @@ void main() {
       return null;
     });
     addTearDown(() => mess.setMockMethodCallHandler(ch, null));
-    VoiceInput.modelReady = () async => true;
+    VoiceInput.modelReady = (_) async => true;
     addTearDown(() => VoiceInput.modelReady = VoiceAi.isModelReady);
     final s = AppState()..lang = 'ru';
     s.chats.add(Chat(id: 'c1', name: 'Чат', color: '#2AABEE'));

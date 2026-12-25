@@ -25,6 +25,9 @@ pack*.txt
 sdk_*.txt
 *.log
 .DS_Store
+# Built by tool/build_tinyasr.sh
+android/app/src/main/jniLibs/
+windows/tinyasr/
 # Release binaries are built by CI, not committed
 dist/
 release-body.md

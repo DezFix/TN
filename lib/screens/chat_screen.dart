@@ -141,7 +141,6 @@ class _ChatScreenState extends State<_NotesChatScreen> {
   bool _locked = false;
   final Map<String, String> _transcribed = {};
   final Map<String, bool> _transcribing = {};
-  final Map<String, int> _transcribeProgress = {};
 
   Chat? get _chatOrNull => widget.model.state.chatById(widget.chatId);
   Chat get _chat => _chatOrNull!;
@@ -787,20 +786,17 @@ class _ChatScreenState extends State<_NotesChatScreen> {
     if (_transcribing[entry.id] == true) return;
     setState(() {
       _transcribing[entry.id] = true;
-      _transcribeProgress[entry.id] = 0;
     });
     try {
-      // Первый раз модель base ~150MB качается — показываем что это локальный ИИ, телефоном обрабатывается
-      final ready = await VoiceAi.isModelReady();
+      final ready = await VoiceAi.isModelReady(widget.model.state.lang);
       if (!ready) {
         if (mounted)
           _toast(widget.model.tr('ai_model_download'));
-        final ok = await VoiceAi.ensureModelDownloaded();
+        final ok = await VoiceAi.ensureModelDownloaded(widget.model.state.lang);
         if (!ok) {
           if (!mounted) return;
           setState(() {
             _transcribing[entry.id] = false;
-            _transcribeProgress.remove(entry.id);
           });
           _toast(
             widget.model.tr('ai_model_missing'),
@@ -813,16 +809,12 @@ class _ChatScreenState extends State<_NotesChatScreen> {
       final text = await VoiceAi.transcribeFile(
         path,
         appLang: widget.model.state.lang,
-        onProgress: (p) {
-          if (mounted) setState(() => _transcribeProgress[entry.id] = p);
-        },
       );
       if (!mounted) return;
       if (text != null && text.trim().isNotEmpty) {
         setState(() {
           _transcribed[entry.id] = text.trim();
           _transcribing[entry.id] = false;
-          _transcribeProgress.remove(entry.id);
         });
         // Сохраняем расшифровку прямо в тексте аудио-записи для истории.
         entry.text = text.trim();
@@ -836,7 +828,6 @@ class _ChatScreenState extends State<_NotesChatScreen> {
       } else {
         setState(() {
           _transcribing[entry.id] = false;
-          _transcribeProgress.remove(entry.id);
         });
         if (mounted) _toast(widget.model.tr('transcribe_failed'));
       }
@@ -844,7 +835,6 @@ class _ChatScreenState extends State<_NotesChatScreen> {
       if (!mounted) return;
       setState(() {
         _transcribing[entry.id] = false;
-        _transcribeProgress.remove(entry.id);
       });
       _toast(widget.model.tr('ai_error', ['$e']));
     }
@@ -3586,9 +3576,6 @@ class _ChatScreenState extends State<_NotesChatScreen> {
             ClipRRect(
               borderRadius: BorderRadius.circular(4),
               child: LinearProgressIndicator(
-                value: (_transcribeProgress[entry.id] ?? 0) > 0
-                    ? (_transcribeProgress[entry.id]! / 100)
-                    : null,
                 minHeight: 3,
                 backgroundColor: p.divider,
                 valueColor: AlwaysStoppedAnimation(p.accent),

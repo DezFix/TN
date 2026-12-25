@@ -46,7 +46,7 @@ class VoiceInput extends ChangeNotifier {
   static String? fakeText;
 
   @visibleForTesting
-  static Future<bool> Function() modelReady = VoiceAi.isModelReady;
+  static Future<bool> Function(String lang) modelReady = VoiceAi.isModelReady;
 
   VoiceState state = VoiceState.idle;
   int seconds = 0;
@@ -123,7 +123,7 @@ class VoiceInput extends ChangeNotifier {
       if (fakeText != null) {
         seconds = 1;
         _set(VoiceState.record);
-      } else if (await modelReady()) {
+      } else if (await modelReady(model.state.lang)) {
         await _record();
       } else if (context.mounted) {
         await _download(context);
@@ -143,21 +143,23 @@ class VoiceInput extends ChangeNotifier {
     }
     if (_disposed) return;
     _set(VoiceState.download);
-    final ok = await VoiceAi.ensureModelDownloaded(onProgress: _progress);
+    final ok = await VoiceAi.ensureModelDownloaded(model.state.lang,
+        onProgress: _progress);
     _set(VoiceState.idle);
     _say(ok ? 'voice_ai_ready' : 'ai_model_missing');
   }
 
   Future<void> _record() async {
     final path = '${Directory.systemTemp.path}${Platform.pathSeparator}'
-        '${uid('rec')}.m4a';
+        '${uid('rec')}.wav';
     try {
       final rec = _recorder ??= AudioRecorder();
       if (!await rec.hasPermission()) return _say('record_error');
       // Let go meanwhile, e.g. to answer the permission dialog.
       if (_disposed || _released) return;
       _path = path;
-      await rec.start(const RecordConfig(encoder: AudioEncoder.aacLc),
+      await rec.start(const RecordConfig(
+              encoder: AudioEncoder.wav, sampleRate: 16000, numChannels: 1),
           path: path);
       if (_disposed) {
         // The screen was closed while the microphone was starting.
@@ -211,8 +213,6 @@ class VoiceInput extends ChangeNotifier {
         await VoiceAi.transcribeFile(
           path!,
           appLang: model.state.lang,
-          detectLanguage: false,
-          onProgress: (v) => _progress(v / 100),
         );
     _drop(path);
     if (_disposed) return;

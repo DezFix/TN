@@ -35,6 +35,11 @@ jobs:
           ls -la $ANDROID_SDK_ROOT/ndk 2>/dev/null || ls -la $ANDROID_HOME/ndk 2>/dev/null || ls -la /usr/local/lib/android/sdk/ndk 2>/dev/null || echo "NDK dir check done"
           echo "NDK install done"
 
+      - name: Build TinyASR (speech recognition)
+        run: |
+          export ANDROID_NDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/ndk/29.0.14206865"
+          bash tool/build_tinyasr.sh android
+
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos --no-fatal-warnings
       - run: flutter test
@@ -58,6 +63,8 @@ jobs:
           cp build/app/outputs/flutter-apk/app-release.apk            "out/TN-$V-universal.apk"
           cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "out/TN-$V-arm64.apk"
           cp build/app/outputs/flutter-apk/app-x86_64-release.apk    "out/TN-$V-x86_64.apk"
+          # Dictation is dead without the library: never ship an APK lacking it.
+          for f in out/*.apk; do unzip -l "$f" | grep libtinyasr.so; done
 
       - uses: actions/upload-artifact@v4
         with:
@@ -74,14 +81,24 @@ jobs:
           channel: stable
           flutter-version: 3.41.4
 
+      - name: Build TinyASR (speech recognition)
+        shell: bash
+        run: bash tool/build_tinyasr.sh windows
+
       - run: flutter config --enable-windows-desktop
       - run: flutter pub get
+      - name: Try TinyASR on real speech
+        shell: bash
+        run: |
+          TINYASR_LIB="$(cygpath -m "$PWD")/windows/tinyasr/tinyasr.dll" flutter test test/tiny_asr_test.dart
+
       - run: flutter build windows --release --dart-define=TN_GDRIVE_CLIENT_ID=${{ secrets.TN_GDRIVE_CLIENT_ID }} --dart-define=TN_GDRIVE_CLIENT_SECRET=${{ secrets.TN_GDRIVE_CLIENT_SECRET }}
 
       - name: Zip exe
         shell: pwsh
         run: |
           $V = "${env:GITHUB_REF_NAME}" -replace '^v',''
+          if (!(Test-Path build/windows/x64/runner/Release/tinyasr.dll)) { throw 'tinyasr.dll is missing' }
           Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath "TN-$V-windows-x64.zip"
 
       - uses: actions/upload-artifact@v4

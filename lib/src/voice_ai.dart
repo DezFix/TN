@@ -1,154 +1,197 @@
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
-import 'package:whisper_ggml/whisper_ggml.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:whisper_ggml/whisper_ggml.dart' show WhisperAudioConvert;
 
-/// Локальный мини-ИИ для расшифровки голосовых сообщений в текст.
-/// Работает полностью офлайн через whisper.cpp (base ~150MB, точнее tiny).
-/// Никаких сетевых запросов после загрузки модели.
+import 'tiny_asr.dart';
+import 'voice_packs.dart';
+
+/// Speech -> text on the device. The recogniser needs a pack for the language,
+/// about 35 MB, downloaded once; after that nothing goes online.
 class VoiceAi {
-  static final WhisperController _controller = WhisperController();
+  static const _langKey = 'tn-voice-lang';
 
-  /// Локаль приложения -> whisper lang код ('ru','en','uk'...)
-  static String whisperLangFor(String appLang) {
-    switch (appLang) {
-      case 'ru':
-        return 'ru';
-      case 'uk':
-        return 'uk';
-      case 'de':
-        return 'de';
-      case 'es':
-        return 'es';
-      case 'fr':
-        return 'fr';
-      default:
-        return 'en';
+  /// Language detector and voice detector, shared by all packs.
+  static const _common = {
+    'tinylid.bin':
+        '40237963d6012b31ac8a62a3efe887f0a1a1a07ed6dd99bf0b3e48b739029876',
+    'silero_vad.onnx':
+        '4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13',
+  };
+
+  /// The language chosen for dictation, null: the one of the app.
+  static Future<String?> chosenLanguage() async {
+    final code = (await SharedPreferences.getInstance()).getString(_langKey);
+    return voiceLanguages.containsKey(code) ? code : null;
+  }
+
+  static Future<void> setLanguage(String? code) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (code == null) {
+      await prefs.remove(_langKey);
+    } else {
+      await prefs.setString(_langKey, code);
     }
   }
 
-  static Future<bool> isModelReady() async {
+  @visibleForTesting
+  static String packFor(String lang) => lang == 'en'
+      ? 'en-ru-uk' // English is in several packs
+      : voicePacks.keys.firstWhere(
+          (p) => p.split('-').contains(lang),
+          orElse: () => 'en-ru-uk',
+        );
+
+  static Future<String> _pack(String appLang) async =>
+      packFor(await chosenLanguage() ?? appLang);
+
+  static Map<String, String> _files(String pack) =>
+      {..._common, '$pack.tzf': voicePacks[pack]!};
+
+  static Future<Directory> _dir() async => Directory(
+      '${(await getApplicationSupportDirectory()).path}'
+      '${Platform.pathSeparator}tinyasr');
+
+  // A file gets its name only after its checksum has matched.
+  static bool _complete(Directory dir, String pack) => _files(pack)
+      .keys
+      .every((f) => File('${dir.path}${Platform.pathSeparator}$f').existsSync());
+
+  static Future<bool> isModelReady(String appLang) async {
     try {
-      final path = await _controller.getPath(WhisperModel.base);
-      return _complete(File(path));
+      return _complete(await _dir(), await _pack(appLang));
     } catch (_) {
       return false;
     }
   }
 
-  /// The base model is ~148 MB; anything much smaller is a broken download
-  /// (an error page, a file cut off halfway) and must be fetched again.
-  static bool _complete(File f) =>
-      f.existsSync() && f.lengthSync() > 100 * 1024 * 1024;
-
-  static Future<bool>? _download;
+  static final _downloads = <String, Future<bool>>{};
   static final _listeners = <void Function(double)>{};
 
-  /// Streams the model to disk: it used to be collected in memory first.
-  static Future<bool> _fetch(String path) async {
-    final part = File('$path.part');
-    final client = HttpClient();
-    try {
-      final res =
-          await (await client.getUrl(WhisperModel.base.modelUri)).close();
-      if (res.statusCode != 200) return false;
-      await part.parent.create(recursive: true);
-      final out = part.openWrite();
-      var got = 0;
-      try {
-        await out.addStream(res.map((chunk) {
-          got += chunk.length;
-          if (res.contentLength > 0) {
-            for (final l in _listeners.toList()) {
-              l(got / res.contentLength);
-            }
-          }
-          return chunk;
-        }));
-      } finally {
-        await out.close();
-      }
-      if (res.contentLength > 0 && got != res.contentLength) return false;
-      if (!_complete(part)) return false;
-      final old = File(path);
-      if (old.existsSync()) await old.delete();
-      await part.rename(path);
-      return true;
-    } finally {
-      client.close(force: true);
-      if (part.existsSync()) {
-        try {
-          await part.delete();
-        } catch (_) {}
-      }
-    }
-  }
-
-  /// Проверяет и при необходимости качает модель base (~150MB, точнее tiny). Первый раз сеть, далее офлайн.
-  static Future<bool> ensureModelDownloaded(
+  static Future<bool> ensureModelDownloaded(String appLang,
       {void Function(double progress)? onProgress}) async {
     if (onProgress != null) _listeners.add(onProgress);
     try {
-      final path = await _controller.getPath(WhisperModel.base);
-      if (_complete(File(path))) return true;
-      debugPrint('VoiceAi: downloading whisper base model...');
+      final dir = await _dir();
+      final pack = await _pack(appLang);
+      if (_complete(dir, pack)) return true;
       // Two chats asking at once share one download.
-      final ok = await (_download ??=
-          _fetch(path).whenComplete(() => _download = null));
-      debugPrint('VoiceAi: model download ${ok ? "ok" : "failed"} -> $path');
-      return ok;
+      return await (_downloads[pack] ??= _fetchAll(dir, pack)
+          .whenComplete(() => _downloads.remove(pack)));
     } catch (e) {
-      debugPrint('VoiceAi ensureModel error: $e');
+      debugPrint('VoiceAi: download failed: $e');
       return false;
     } finally {
       if (onProgress != null) _listeners.remove(onProgress);
     }
   }
 
-  /// Транскрибирует аудиофайл локально. Возвращает текст или null.
-  /// `audioPath` — абсолютный путь к m4a/wav.
-  static Future<String?> transcribeFile(
-    String audioPath, {
-    required String appLang,
-    void Function(int progress)? onProgress,
-    bool detectLanguage = true,
-  }) async {
-    final file = File(audioPath);
-    if (!await file.exists()) {
-      debugPrint('VoiceAi: file not found $audioPath');
-      return null;
-    }
-    try {
-      // 1) Убедиться что модель есть (первый раз — скачает ~150MB base)
-      final modelOk = await ensureModelDownloaded();
-      if (!modelOk) {
-        debugPrint('VoiceAi: model not available, need internet for first download');
-        return null;
-      }
-      // 2) Транскрибация (base точнее tiny, авто-детект языка — uk/en/ru/de/es/fr)
-      // Используем 'auto' чтобы понимать любой язык, а не только язык приложения
-      // Короткую фразу автоопределение путает: там берём язык приложения.
-      final lang = detectLanguage ? 'auto' : whisperLangFor(appLang);
-      debugPrint('VoiceAi: transcribe $audioPath lang=$lang base');
-      final res = await _controller.transcribe(
-        model: WhisperModel.base,
-        audioPath: audioPath,
-        lang: lang,
-        onProgress: onProgress,
+  static Future<bool> _fetchAll(Directory dir, String pack) async {
+    await dir.create(recursive: true);
+    for (final MapEntry(key: name, value: sha) in _files(pack).entries) {
+      final target = File('${dir.path}${Platform.pathSeparator}$name');
+      if (target.existsSync()) continue;
+      await fetchFile(
+        Uri.parse('https://huggingface.co/TelegramMessenger/TinyASR/resolve/'
+            '$voiceModelsRevision/models/$name.gz'),
+        target,
+        sha,
+        // Only the pack is big enough for its progress to be worth showing.
+        onProgress: name.endsWith('.tzf')
+            ? (v) {
+                for (final l in _listeners.toList()) {
+                  l(v);
+                }
+              }
+            : null,
       );
-      final text = res?.transcription.text.trim();
-      debugPrint('VoiceAi: result="${text?.substring(0, (text.length > 80 ? 80 : text.length))}"');
-      if (text == null || text.isEmpty) return null;
-      if (text.contains('BLANK_AUDIO')) return null;
-      return text;
-    } catch (e, st) {
-      debugPrint('VoiceAi transcribe error: $e\n$st');
-      return null;
+    }
+    return true;
+  }
+
+  /// Downloads a .gz, checks it against [sha256Hex] and unpacks to [target].
+  @visibleForTesting
+  static Future<void> fetchFile(Uri uri, File target, String sha256Hex,
+      {void Function(double)? onProgress}) async {
+    final packed = File('${target.path}.gz.part');
+    final unpacked = File('${target.path}.part');
+    final client = HttpClient()
+      ..autoUncompress = false
+      ..connectionTimeout = const Duration(seconds: 30);
+    try {
+      final res = await (await client.getUrl(uri)).close();
+      if (res.statusCode != 200) {
+        throw HttpException('HTTP ${res.statusCode}', uri: uri);
+      }
+      var got = 0;
+      await res.timeout(const Duration(seconds: 60)).map((chunk) {
+        got += chunk.length;
+        if (res.contentLength > 0) onProgress?.call(got / res.contentLength);
+        return chunk;
+      }).pipe(packed.openWrite());
+      final sum = await sha256.bind(packed.openRead()).first;
+      if ('$sum' != sha256Hex) throw const FormatException('wrong checksum');
+      await packed
+          .openRead()
+          .transform(gzip.decoder)
+          .pipe(unpacked.openWrite());
+      await unpacked.rename(target.path);
+    } finally {
+      client.close(force: true);
+      for (final f in [packed, unpacked]) {
+        if (f.existsSync()) {
+          try {
+            await f.delete();
+          } catch (_) {}
+        }
+      }
     }
   }
 
-  static Future<void> cancel() async {
-    // whisper_ggml не exposes cancel в этой версии — no-op, транскрибация прервётся при dispose
-    return;
+  /// Text of a recording, or null. Without a language chosen for dictation the
+  /// other languages of the same pack are recognised too.
+  static Future<String?> transcribeFile(String audioPath,
+      {required String appLang}) async {
+    File? converted;
+    try {
+      if (!await ensureModelDownloaded(appLang)) return null;
+      final chosen = await chosenLanguage();
+      final pack = await _pack(appLang);
+      final dir = '${(await _dir()).path}${Platform.pathSeparator}';
+      var wav = audioPath;
+      if (!audioPath.endsWith('.wav')) {
+        // Voice messages of earlier versions are m4a.
+        final out = File('${Directory.systemTemp.path}${Platform.pathSeparator}'
+            'tn-voice-${DateTime.now().microsecondsSinceEpoch}.wav');
+        converted = out;
+        if (await WhisperAudioConvert(
+                    audioInput: File(audioPath), audioOutput: out)
+                .convert() ==
+            null) {
+          return null;
+        }
+        wav = out.path;
+      }
+      return await TinyAsr.transcribe(
+        wavPath: wav,
+        modelPath: '$dir$pack.tzf',
+        vadPath: '${dir}silero_vad.onnx',
+        lidPath: '${dir}tinylid.bin',
+        lang: chosen ?? appLang,
+        candidates: chosen == null ? pack.split('-') : const [],
+      );
+    } catch (e, st) {
+      debugPrint('VoiceAi: $e\n$st');
+      return null;
+    } finally {
+      if (converted != null && converted.existsSync()) {
+        try {
+          converted.deleteSync();
+        } catch (_) {}
+      }
+    }
   }
 }

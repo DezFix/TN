@@ -55,7 +55,10 @@ lib/src/reminder_engine.dart   какие напоминания пора пок
 lib/src/backup.dart            архивы резервных копий
 lib/src/backup_crypto.dart     шифрование копий
 lib/src/gdrive.dart, cloud.dart, sync.dart   Google Drive, Nextcloud, слияние копий
-lib/src/voice_ai.dart, voice_input.dart      распознавание речи на устройстве
+lib/src/voice_input.dart       кнопка микрофона и панель записи
+lib/src/voice_ai.dart, voice_packs.dart      модель речи: выбор, загрузка
+lib/src/tiny_asr.dart          вызовы TinyASR, библиотеки распознавания
+tool/build_tinyasr.sh          собирает TinyASR для Android и Windows
 lib/src/biz.dart               расчёты бизнес-чата
 lib/src/app_lock.dart, chat_lock.dart        блокировка приложения и чатов
 lib/src/crash_reports.dart     анонимные отчёты об ошибках

@@ -32,6 +32,8 @@ A deleted note can be brought back: for about 5 seconds an **Undo** button is sh
 
 Tap the microphone, speak and tap the check mark, or hold it, speak and let go. In notes and Kanban the text waits in the input field, in tasks and business chats the form opens. One recording can last up to 3 minutes. Only the text is saved, not the recording.
 
+TN expects the language of the app. To dictate in another one, open **Settings** and choose **Dictation language**: 73 are available, each group is downloaded once, about 40 MB.
+
 ## Tasks and reminders
 
 In a tasks chat the send button opens the **Date, time & repeat** sheet:

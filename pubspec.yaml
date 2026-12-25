@@ -48,6 +48,8 @@ dependencies:
   cryptography: ^2.7.0
   cryptography_flutter: ^2.3.2
   local_auth: ^2.3.0
+  ffi: ^2.1.4
+  # Only converts old m4a voice messages; speech is recognised by TinyASR.
   whisper_ggml: ^2.6.0
 
   flutter_localizations:

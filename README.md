@@ -58,7 +58,7 @@ Every chat type and screen is described in the [user guide](docs/GUIDE.md).
 
 - **Android only.** Home-screen widgets, icon shortcuts and the app lock do not work on Windows.
 - **The lock is not encryption.** It hides notes inside the app, but the data on the device is not encrypted. Backups are encrypted if you set a password.
-- **The first dictation needs the internet.** The speech model, about 150 MB, is downloaded once.
+- **The first dictation needs the internet.** The speech model for your language, about 40 MB, is downloaded once.
 - **Cloud copies are uploaded by hand.** Only copies to a folder are made on a schedule.
 
 ## Privacy
@@ -76,11 +76,12 @@ TN also sends anonymous error reports to Bugsink: the error, app version and sys
 
 ## Build
 
-You need Flutter 3.41.4, Java 17 and Android NDK 29.
+You need Flutter 3.41.4, Java 17, Android NDK 29 and Rust.
 
 ```bash
 git clone https://github.com/DezFix/TN.git
 cd TN
+ANDROID_NDK=/path/to/ndk/29.0.14206865 bash tool/build_tinyasr.sh android
 flutter pub get
 flutter build apk --release
 ```
@@ -93,4 +94,4 @@ TN is free and has no ads. If you find it useful, you can support it on [Ko-fi](
 
 ## License
 
-[GPL-3.0](LICENSE).
+[GPL-3.0](LICENSE). Speech is recognized by [TinyASR](https://github.com/dkaraush/tinyasr) from Telegram, also GPL-3.0.

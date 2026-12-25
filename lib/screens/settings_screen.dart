@@ -16,6 +16,8 @@ import '../src/folder_tabs.dart';
 import '../src/i18n.dart';
 import '../src/rss.dart';
 import '../src/theme.dart';
+import '../src/voice_ai.dart';
+import '../src/voice_packs.dart';
 import 'backup_screen.dart';
 import 'biz_settings_screen.dart';
 import 'folder_tabs_order_screen.dart';
@@ -35,6 +37,7 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   int _cacheMaxGb = 1024; // 0 = ∞, in MB (1024=1GB)
   bool _lockOn = false;
+  String? _voiceLang;
   String _methodKey = 'biometric';
   bool _cacheLoading = true;
   int _cacheMedia = 0, _cacheTrash = 0, _cacheTemp = 0, _cacheTotal = 0;
@@ -43,6 +46,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void initState() {
     super.initState();
+    _loadVoiceLang();
     widget.model.addListener(_onModel);
     _loadCachePref();
     _loadLockPref();
@@ -203,6 +207,45 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  Future<void> _loadVoiceLang() async {
+    final code = await VoiceAi.chosenLanguage();
+    if (mounted) setState(() => _voiceLang = code);
+  }
+
+  Future<void> _pickVoiceLang() async {
+    final p = widget.model.p;
+    // '' stands for "same as the app": null means the list was just closed.
+    final code = await showDialog<String>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        backgroundColor: p.bgList,
+        title: Text(
+          widget.model.tr('voice_lang'),
+          style: TextStyle(fontSize: 17, color: p.text),
+        ),
+        children: [
+          for (final (value, label) in [
+            ('', widget.model.tr('voice_lang_app')),
+            for (final l in voiceLanguages.entries) (l.key, l.value),
+          ])
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(ctx, value),
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 15,
+                  color: value == (_voiceLang ?? '') ? p.accent : p.text,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+    if (code == null) return;
+    await VoiceAi.setLanguage(code.isEmpty ? null : code);
+    await _loadVoiceLang();
+  }
+
   Future<void> _loadLockPref() async {
     final v = await AppLock.isEnabled();
     var methodKey = 'biometric';
@@ -338,6 +381,31 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                   ),
               ],
+            ),
+          ),
+          const SizedBox(height: 8),
+          _card(
+            p,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(10),
+              onTap: _pickVoiceLang,
+              child: Row(
+                children: [
+                  Icon(Icons.mic_none_outlined, size: 20, color: p.accent),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      tr('voice_lang'),
+                      style: TextStyle(fontSize: 14.5, color: p.text),
+                    ),
+                  ),
+                  Text(
+                    voiceLanguages[_voiceLang] ?? tr('voice_lang_app'),
+                    style: TextStyle(fontSize: 13, color: p.textSoft),
+                  ),
+                  Icon(Icons.chevron_right, size: 20, color: p.textFaint),
+                ],
+              ),
             ),
           ),
           _sectionLabel(tr('section_backup'), p),

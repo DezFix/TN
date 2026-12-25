@@ -55,7 +55,10 @@ lib/src/reminder_engine.dart   which reminders are due
 lib/src/backup.dart            backup archives
 lib/src/backup_crypto.dart     backup encryption
 lib/src/gdrive.dart, cloud.dart, sync.dart   Google Drive, Nextcloud, merging copies
-lib/src/voice_ai.dart, voice_input.dart      speech recognition on the device
+lib/src/voice_input.dart       microphone button and recording panel
+lib/src/voice_ai.dart, voice_packs.dart      speech model: choice, download
+lib/src/tiny_asr.dart          calls to TinyASR, the recognition library
+tool/build_tinyasr.sh          builds TinyASR for Android and Windows
 lib/src/biz.dart               business chat calculations
 lib/src/app_lock.dart, chat_lock.dart        app and chat lock
 lib/src/crash_reports.dart     anonymous error reports
