@@ -10,7 +10,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:open_filex/open_filex.dart';
-import 'package:record/record.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -122,7 +121,6 @@ class _ChatScreenState extends State<_NotesChatScreen> {
   bool get _selecting => _selectedIds.isNotEmpty;
   final _imagePicker = ImagePicker();
   final _audioPlayer = AudioPlayer();
-  final _recorder = AudioRecorder();
 
   String? _editingId;
   String? _highlightId;
@@ -131,15 +129,6 @@ class _ChatScreenState extends State<_NotesChatScreen> {
   // Kanban: currently selected column tab (boardId). Null = first column.
   String? _boardTab;
   bool _deepLinkBoardPrepared = false;
-  bool _recording = false;
-  bool _recLocked = false;
-  bool _finishing = false;
-  int _recordSec = 0;
-  double _dragDx = 0;
-  double _dragDy = 0;
-  final List<double> _recLevels = [];
-  Timer? _recordTimer;
-  StreamSubscription<Amplitude>? _ampSub;
   Duration _playPos = Duration.zero;
   Duration? _playDur;
 
@@ -302,11 +291,6 @@ class _ChatScreenState extends State<_NotesChatScreen> {
     _searchCtrl.dispose();
     _listCtrl.dispose();
     _audioPlayer.dispose();
-    // Disposing a recorder that was never started throws on Android; the
-    // screen can be closed without recording, so ignore that plugin error.
-    _recorder.dispose().catchError((_) {});
-    _recordTimer?.cancel();
-    _ampSub?.cancel();
     _voice.dispose();
     for (final r in _recognizers.values) {
       r.dispose();
@@ -780,180 +764,6 @@ class _ChatScreenState extends State<_NotesChatScreen> {
       return;
     }
     await _sendText();
-  }
-
-  /// The finger is still on the mic button.
-  bool _recPressed = false;
-
-  /// Between the press and the moment the recorder really runs.
-  bool _recStarting = false;
-
-  Future<void> _beginRecord() async {
-    if (_recording || _recStarting || _finishing || _voice.busy) return;
-    _recPressed = true;
-    _recStarting = true;
-    try {
-      final ok = await _recorder.hasPermission();
-      if (!mounted) return;
-      if (!ok) {
-        _toast(widget.model.tr('record_error'), error: true);
-        return;
-      }
-      // Released meanwhile, e.g. to answer the permission dialog.
-      if (!_recPressed) return;
-      final tmp =
-          '${Directory.systemTemp.path}${Platform.pathSeparator}${uid('rec')}.m4a';
-      await _recorder.start(
-        const RecordConfig(encoder: AudioEncoder.aacLc),
-        path: tmp,
-      );
-      if (!mounted) {
-        await _recorder.stop();
-        await _deleteTemp(tmp);
-        return;
-      }
-      _recordSec = 0;
-      _recLevels.clear();
-      _dragDx = 0;
-      _dragDy = 0;
-      _recLocked = false;
-      _finishing = false;
-      _recording = true;
-      _recordTimer = Timer.periodic(const Duration(seconds: 1), (t) {
-        if (mounted) setState(() => _recordSec++);
-      });
-      _ampSub?.cancel();
-      _ampSub = _recorder
-          .onAmplitudeChanged(const Duration(milliseconds: 100))
-          .listen((a) {
-            // dBFS: silence ≈ -60, loud ≈ 0
-            final level = ((a.max + 60) / 60).clamp(0.05, 1.0);
-            if (!mounted) return;
-            setState(() {
-              _recLevels.add(level);
-              if (_recLevels.length > 60) _recLevels.removeAt(0);
-            });
-          });
-      setState(() {});
-      // Released before the recorder was up: nobody is left to stop it.
-      if (!_recPressed) await _finishRecord(send: true);
-    } catch (_) {
-      if (mounted) _toast(widget.model.tr('record_error'), error: true);
-    } finally {
-      _recStarting = false;
-    }
-  }
-
-  void _onRecDrag(LongPressMoveUpdateDetails d) {
-    if (!_recording || _finishing) return;
-    final offset = d.offsetFromOrigin;
-    setState(() {
-      _dragDx = offset.dx;
-      _dragDy = offset.dy;
-    });
-    if (!_recLocked && offset.dy < -70) {
-      setState(() {
-        _recLocked = true;
-        _dragDx = 0;
-        _dragDy = 0;
-      });
-      HapticFeedback.mediumImpact();
-      return;
-    }
-    if (!_recLocked && offset.dx < -70) {
-      _finishRecord(send: false);
-    }
-  }
-
-  void _endRecPress(LongPressEndDetails d) {
-    _recPressed = false;
-    if (!_recording || _finishing) return;
-    if (_recLocked) return; // keep recording while locked
-    _finishRecord(send: true);
-  }
-
-  List<int> _downsampleWaveform(List<double> levels, int target) {
-    if (levels.isEmpty) return const <int>[];
-    final out = <int>[];
-    final step = levels.length / target;
-    for (var i = 0; i < target; i++) {
-      final start = (i * step).floor();
-      var end = ((i + 1) * step).ceil();
-      if (end <= start) end = start + 1;
-      var peak = 0.0;
-      for (var j = start; j < end && j < levels.length; j++) {
-        if (levels[j] > peak) peak = levels[j];
-      }
-      out.add(((peak * 100).round()).clamp(6, 100));
-    }
-    return out;
-  }
-
-  Future<void> _finishRecord({required bool send}) async {
-    if (!_recording || _finishing) return;
-    _finishing = true;
-    _recordTimer?.cancel();
-    await _ampSub?.cancel();
-    _ampSub = null;
-    String? path;
-    try {
-      path = await _recorder.stop();
-    } catch (_) {}
-    final secs = _recordSec;
-    final levels = List<double>.of(_recLevels);
-    final wasLocked = _recLocked;
-    _recording = false;
-    _recLocked = false;
-    _recLevels.clear();
-    _dragDx = 0;
-    _dragDy = 0;
-    if (mounted) setState(() {});
-
-    if (!send) {
-      await _deleteTemp(path);
-      _finishing = false;
-      return;
-    }
-    if (path == null || path.isEmpty || secs < 1) {
-      await _deleteTemp(path);
-      _finishing = false;
-      if (secs < 1 && wasLocked == false) {
-        _toast(widget.model.tr('rec_too_short'));
-      }
-      return;
-    }
-    try {
-      final name = await MediaStore().saveFile(path, 'audio');
-      String? sizeLabel;
-      try {
-        sizeLabel = _fmtDocSize(await File(path).length());
-      } catch (_) {}
-      widget.model.state.entries.add(
-        Entry(
-          id: uid('e'),
-          chatId: widget.chatId,
-          type: 'audio',
-          ts: DateTime.now().millisecondsSinceEpoch,
-          media: name,
-          duration: secs,
-          mediaSize: sizeLabel,
-          waveform: _downsampleWaveform(levels, 40),
-          boardId: _newBoardId(),
-        ),
-      );
-      await widget.model.save();
-      if (mounted) setState(() {});
-    } catch (_) {}
-    await _deleteTemp(path);
-    _finishing = false;
-  }
-
-  Future<void> _deleteTemp(String? path) async {
-    if (path == null) return;
-    try {
-      final f = File(path);
-      if (await f.exists()) await f.delete();
-    } catch (_) {}
   }
 
   // ── Dictation: speech -> text, recognised on the device ──
@@ -2191,24 +2001,13 @@ class _ChatScreenState extends State<_NotesChatScreen> {
       child: Scaffold(
         backgroundColor: p.bg,
         body: SafeArea(
-          child: Stack(
+          child: Column(
             children: [
-              Column(
-                children: [
-                  _buildTopbar(chat),
-                  if (chat.isKanban) _buildBoardTabs(chat),
-                  _buildPinnedBanner(),
-                  Expanded(child: _buildMessages(model)),
-                  _buildComposer(),
-                ],
-              ),
-              if (_recording)
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  child: _buildRecordingPanel(),
-                ),
+              _buildTopbar(chat),
+              if (chat.isKanban) _buildBoardTabs(chat),
+              _buildPinnedBanner(),
+              Expanded(child: _buildMessages(model)),
+              _buildComposer(),
             ],
           ),
         ),
@@ -4795,34 +4594,9 @@ class _ChatScreenState extends State<_NotesChatScreen> {
                             onPressed: _submitComposer,
                           ),
                         )
-                      : GestureDetector(
-                          onTap: () {
-                            if (!_recording &&
-                                !_recStarting &&
-                                !_finishing) {
-                              _voice.start(context);
-                            }
-                          },
-                          onLongPressStart: (d) => _beginRecord(),
-                          onLongPressMoveUpdate: _onRecDrag,
-                          onLongPressEnd: _endRecPress,
-                          onLongPressCancel: () {
-                            _recPressed = false;
-                            _finishRecord(send: true);
-                          },
-                          child: Container(
-                            width: 46,
-                            height: 46,
-                            decoration: BoxDecoration(
-                              color: p.accent,
-                              shape: BoxShape.circle,
-                            ),
-                            child: Icon(
-                              Icons.mic,
-                              color: Colors.white,
-                              size: 24,
-                            ),
-                          ),
+                      : VoiceButton(
+                          voice: _voice,
+                          tooltip: model.tr('voice_dictate'),
                         );
                 },
               ),
@@ -4935,281 +4709,6 @@ class _ChatScreenState extends State<_NotesChatScreen> {
     );
   }
 
-  Widget _buildRecordingPanel() {
-    final model = widget.model;
-    final lockProgress = (-_dragDy / 70).clamp(0.0, 1.0);
-    final cancelProgress = (-_dragDx / 70).clamp(0.0, 1.0);
-
-    String two(int v) => v.toString().padLeft(2, '0');
-    final timeLabel = '${(_recordSec / 60).floor()}:${two(_recordSec % 60)}';
-
-    return Container(
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 14),
-      decoration: BoxDecoration(
-        color: p.bgChat,
-        border: Border(
-          top: BorderSide(color: p.divider.withValues(alpha: 0.6)),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.07),
-            blurRadius: 12,
-            offset: const Offset(0, -2),
-          ),
-        ],
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          // Top hint: slide up to lock
-          if (!_recLocked)
-            AnimatedOpacity(
-              opacity: lockProgress > 0.05 ? 1 : 0.45,
-              duration: const Duration(milliseconds: 120),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    Icons.keyboard_arrow_up_rounded,
-                    color: lockProgress > 0.5 ? p.accent : p.textFaint,
-                    size: 18,
-                  ),
-                  const SizedBox(width: 4),
-                  Text(
-                    model.tr('rec_lock_hint'),
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: lockProgress > 0.5 ? p.accent : p.textSoft,
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Container(
-                    width: 44,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: p.divider,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                    child: FractionallySizedBox(
-                      alignment: Alignment.centerLeft,
-                      widthFactor: lockProgress,
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: p.accent,
-                          borderRadius: BorderRadius.circular(2),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          if (!_recLocked) const SizedBox(height: 10),
-          Row(
-            children: [
-              // Left: cancel
-              if (_recLocked)
-                Material(
-                  color: p.danger.withValues(alpha: 0.12),
-                  shape: const CircleBorder(),
-                  child: InkWell(
-                    customBorder: const CircleBorder(),
-                    onTap: () => _finishRecord(send: false),
-                    child: Padding(
-                      padding: const EdgeInsets.all(10),
-                      child: Icon(
-                        Icons.delete_outline,
-                        color: p.danger,
-                        size: 22,
-                      ),
-                    ),
-                  ),
-                )
-              else
-                AnimatedOpacity(
-                  opacity: (0.4 + cancelProgress * 0.6).clamp(0.0, 1.0),
-                  duration: const Duration(milliseconds: 80),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.chevron_left_rounded,
-                        color: p.danger,
-                        size: 20,
-                      ),
-                      Icon(Icons.delete_outline, color: p.danger, size: 20),
-                      const SizedBox(width: 4),
-                      Text(
-                        model.tr('rec_cancel'),
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: p.danger,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              const SizedBox(width: 10),
-              // Center: timer + live waveform (expands)
-              Expanded(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: p.bgList,
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: p.divider.withValues(alpha: 0.5)),
-                  ),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 8,
-                        height: 8,
-                        decoration: const BoxDecoration(
-                          color: Color(0xFFF04438),
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        timeLabel,
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          color: p.text,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: _LiveWaveform(
-                          levels: _recLevels,
-                          color: p.accent,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              // Right: send / hint
-              if (_recLocked)
-                FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: p.accent,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 18,
-                      vertical: 12,
-                    ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(22),
-                    ),
-                  ),
-                  icon: const Icon(
-                    Icons.send_rounded,
-                    size: 18,
-                    color: Colors.white,
-                  ),
-                  label: Text(
-                    model.tr('send'),
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  onPressed: () => _finishRecord(send: true),
-                )
-              else
-                Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.mic_rounded, color: p.accent, size: 22),
-                    const SizedBox(height: 2),
-                    Text(
-                      model.tr('rec_locked').isNotEmpty ? '↑' : '',
-                      style: TextStyle(fontSize: 10, color: p.textFaint),
-                    ),
-                  ],
-                ),
-            ],
-          ),
-          if (_recLocked) ...[
-            const SizedBox(height: 8),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: p.accent.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.lock, color: p.accent, size: 13),
-                      const SizedBox(width: 4),
-                      Text(
-                        model.tr('rec_locked'),
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w600,
-                          color: p.accent,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ] else
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Text(
-                '< ${model.tr('rec_cancel')}  •  ${model.tr('rec_lock_hint')} ↑',
-                style: TextStyle(fontSize: 10.5, color: p.textFaint),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-}
-
-class _LiveWaveform extends StatelessWidget {
-  const _LiveWaveform({required this.levels, required this.color});
-
-  final List<double> levels;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    final shown = levels.length > 36
-        ? levels.sublist(levels.length - 36)
-        : levels;
-    return SizedBox(
-      height: 30,
-      width: 120,
-      child: CustomPaint(
-        painter: _WaveformPainter(
-          samples: shown.map((l) => (l * 100).round().clamp(6, 100)).toList(),
-          progress: 1,
-          playedColor: color,
-          restColor: color.withValues(alpha: .35),
-          barWidth: 2.5,
-          gap: 1,
-        ),
-      ),
-    );
-  }
 }
 
 class _StaticWaveform extends StatelessWidget {

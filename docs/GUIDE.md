@@ -14,7 +14,7 @@ To create a chat, tap the ✎ button and choose a name, type, icon and color.
 
 | Type | What it is for |
 |---|---|
-| **Notes** | Text, photos, voice messages and files |
+| **Notes** | Text, dictation, photos and files |
 | **Tasks** | Tasks with checkboxes, deadlines and repeats |
 | **RSS channel** | A read-only feed, new posts arrive as messages |
 | **Kanban** | A board with columns |
@@ -30,7 +30,7 @@ A deleted note can be brought back: for about 5 seconds an **Undo** button is sh
 
 ## Dictation
 
-Tap the microphone, speak and tap the check mark. In notes and Kanban the text waits in the input field, in tasks and business chats the form opens. One recording can last up to 3 minutes. To record a voice message instead, hold the microphone.
+Tap the microphone, speak and tap the check mark, or hold it, speak and let go. In notes and Kanban the text waits in the input field, in tasks and business chats the form opens. One recording can last up to 3 minutes. Only the text is saved, not the recording.
 
 ## Tasks and reminders
 

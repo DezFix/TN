@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:record/record.dart';
@@ -24,7 +25,9 @@ String voiceText(String raw) {
 }
 
 /// Speech -> text on the device, the same in every chat: tap the microphone,
-/// speak, tap the check mark. Show [VoiceBar] while [state] is not idle.
+/// speak, tap the check mark; or hold it, speak and let go. Only the text is
+/// kept, the recording is deleted. Show [VoiceBar] while [state] is not idle
+/// and [VoiceButton] otherwise.
 class VoiceInput extends ChangeNotifier {
   VoiceInput(this.model, {required this.onText, required this.onMessage});
 
@@ -42,9 +45,21 @@ class VoiceInput extends ChangeNotifier {
   @visibleForTesting
   static String? fakeText;
 
+  @visibleForTesting
+  static Future<bool> Function() modelReady = VoiceAi.isModelReady;
+
   VoiceState state = VoiceState.idle;
   int seconds = 0;
   double? progress;
+
+  /// Loudness of the last moments, 0..1.
+  final List<double> levels = [];
+
+  StreamSubscription<Amplitude>? _ampSub;
+
+  /// Started by holding the button, and the finger is up already.
+  bool _released = false;
+  bool _watching = false;
 
   AudioRecorder? _recorder;
   Timer? _timer;
@@ -78,17 +93,37 @@ class VoiceInput extends ChangeNotifier {
     } catch (_) {}
   }
 
-  Future<void> start(BuildContext context) async {
+  // The button is replaced by the bar as soon as the recording starts, so the
+  // end of the press is caught globally and not by the button itself.
+  void _onPointer(PointerEvent e) {
+    if (e is! PointerUpEvent && e is! PointerCancelEvent) return;
+    _unwatch();
+    _released = true;
+    if (!_starting) unawaited(stop());
+  }
+
+  void _unwatch() {
+    if (!_watching) return;
+    _watching = false;
+    GestureBinding.instance.pointerRouter.removeGlobalRoute(_onPointer);
+  }
+
+  /// [hold]: the recording ends when the finger is lifted.
+  Future<void> start(BuildContext context, {bool hold = false}) async {
     if (busy) return;
     _starting = true;
+    _released = false;
+    _unwatch();
+    if (hold) {
+      _watching = true;
+      GestureBinding.instance.pointerRouter.addGlobalRoute(_onPointer);
+    }
     try {
       HapticFeedback.mediumImpact();
       if (fakeText != null) {
         seconds = 1;
         _set(VoiceState.record);
-        return;
-      }
-      if (await VoiceAi.isModelReady()) {
+      } else if (await modelReady()) {
         await _record();
       } else if (context.mounted) {
         await _download(context);
@@ -96,6 +131,8 @@ class VoiceInput extends ChangeNotifier {
     } finally {
       _starting = false;
     }
+    // Let go before the recorder was up: nobody else would stop it.
+    if (_released) await stop();
   }
 
   Future<void> _download(BuildContext context) async {
@@ -117,7 +154,8 @@ class VoiceInput extends ChangeNotifier {
     try {
       final rec = _recorder ??= AudioRecorder();
       if (!await rec.hasPermission()) return _say('record_error');
-      if (_disposed) return;
+      // Let go meanwhile, e.g. to answer the permission dialog.
+      if (_disposed || _released) return;
       _path = path;
       await rec.start(const RecordConfig(encoder: AudioEncoder.aacLc),
           path: path);
@@ -127,7 +165,16 @@ class VoiceInput extends ChangeNotifier {
         return;
       }
       seconds = 0;
+      levels.clear();
       _set(VoiceState.record);
+      _ampSub = rec
+          .onAmplitudeChanged(const Duration(milliseconds: 100))
+          .listen((a) {
+        // dBFS: silence is about -60, loud is about 0.
+        levels.add(((a.current + 60) / 60).clamp(.05, 1.0));
+        if (levels.length > 60) levels.removeAt(0);
+        if (!_disposed) notifyListeners();
+      }, onError: (_) {});
       _timer = Timer.periodic(const Duration(seconds: 1), (_) {
         seconds++;
         notifyListeners();
@@ -146,6 +193,8 @@ class VoiceInput extends ChangeNotifier {
   Future<void> _finish({required bool use}) async {
     if (state != VoiceState.record) return;
     _timer?.cancel();
+    unawaited(_ampSub?.cancel());
+    _unwatch();
     final short = seconds < 1;
     final path = _path;
     _path = null;
@@ -187,6 +236,8 @@ class VoiceInput extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _timer?.cancel();
+    unawaited(_ampSub?.cancel());
+    _unwatch();
     final rec = _recorder;
     if (rec != null) unawaited(_release(rec, _path));
     super.dispose();
@@ -213,8 +264,7 @@ class VoiceBar extends StatelessWidget {
     final pct = progress == null ? '' : ' ${(progress * 100).round()}%';
     final sec = voice.seconds;
     final label = switch (voice.state) {
-      VoiceState.record => '${tr('ai_listening')}  '
-          '${sec ~/ 60}:${(sec % 60).toString().padLeft(2, '0')}',
+      VoiceState.record => tr('ai_listening'),
       VoiceState.download => '${tr('voice_ai_loading')}$pct',
       _ => '${tr('ai_transcribing')}$pct',
     };
@@ -239,12 +289,40 @@ class VoiceBar extends StatelessWidget {
               ),
             ),
           if (recording) ...[
-            Icon(Icons.mic, size: 20, color: p.moneyOut),
+            Icon(Icons.circle, size: 9, color: p.danger),
             const SizedBox(width: 8),
-          ],
-          Expanded(
-              child:
-                  Text(label, style: TextStyle(fontSize: 15, color: p.text))),
+            Text(
+              '${sec ~/ 60}:${(sec % 60).toString().padLeft(2, '0')}',
+              style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: p.text,
+                  fontFeatures: const [FontFeature.tabularFigures()]),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    height: 24,
+                    width: double.infinity,
+                    child: CustomPaint(
+                        painter: _LevelsPainter(List.of(voice.levels), p.accent)),
+                  ),
+                  Text(label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11.5, color: p.textFaint)),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+          ] else
+            Expanded(
+                child: Text(label,
+                    style: TextStyle(fontSize: 15, color: p.text))),
           if (recording)
             IconButton.filled(
               style: IconButton.styleFrom(
@@ -259,4 +337,61 @@ class VoiceBar extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The microphone, the same in every chat: tap or hold.
+class VoiceButton extends StatelessWidget {
+  const VoiceButton({super.key, required this.voice, required this.tooltip});
+
+  final VoiceInput voice;
+  final String tooltip;
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+        message: tooltip,
+        // Holding records; the tooltip is for the mouse only.
+        triggerMode: TooltipTriggerMode.manual,
+        child: Material(
+          color: voice.model.p.accent,
+          shape: const CircleBorder(),
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: () => voice.start(context),
+            onLongPress: () => voice.start(context, hold: true),
+            child: const SizedBox(
+              width: 46,
+              height: 46,
+              child: Icon(Icons.mic, color: Colors.white),
+            ),
+          ),
+        ),
+      );
+}
+
+/// Live loudness, the newest bar on the right; a dotted line in silence.
+class _LevelsPainter extends CustomPainter {
+  _LevelsPainter(this.levels, this.color);
+
+  final List<double> levels;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const step = 5.0;
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 2.5
+      ..strokeCap = StrokeCap.round;
+    final mid = size.height / 2;
+    final n = (size.width / step).floor();
+    for (var i = 0; i < n; i++) {
+      final at = levels.length - 1 - i;
+      final half = (at < 0 ? .05 : levels[at]) * (mid - 2);
+      final x = size.width - 2 - i * step;
+      canvas.drawLine(Offset(x, mid - half), Offset(x, mid + half), paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_LevelsPainter old) => true;
 }

@@ -9,6 +9,8 @@ import 'package:tn/screens/chat_screen.dart';
 import 'package:tn/src/app_model.dart';
 import 'package:tn/src/models.dart';
 import 'package:tn/src/state.dart';
+import 'package:tn/src/voice_ai.dart';
+import 'package:tn/src/voice_input.dart';
 
 // A file of its own: the record plugin guards its calls with a global lock,
 // which another widget test may leave taken.
@@ -28,6 +30,8 @@ void main() {
       return null;
     });
     addTearDown(() => mess.setMockMethodCallHandler(ch, null));
+    VoiceInput.modelReady = () async => true;
+    addTearDown(() => VoiceInput.modelReady = VoiceAi.isModelReady);
     final s = AppState()..lang = 'ru';
     s.chats.add(Chat(id: 'c1', name: 'Чат', color: '#2AABEE'));
     await t.pumpWidget(MaterialApp(
@@ -48,6 +52,8 @@ void main() {
     await t.pump();
     await t.pump(const Duration(milliseconds: 100));
     expect(calls, contains('stop'));
+    expect(find.byType(VoiceBar), findsNothing);
+    expect(s.entries, isEmpty);
     await t.pumpWidget(const SizedBox());
     await t.pump(const Duration(seconds: 5));
   });

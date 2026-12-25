@@ -687,15 +687,18 @@ class _BizChatScreenState extends State<BizChatScreen> {
           ),
         ),
         const SizedBox(width: 6),
-        IconButton.filled(
-          style: IconButton.styleFrom(
-              backgroundColor: p.accent,
-              foregroundColor: Colors.white,
-              minimumSize: const Size(46, 46)),
-          tooltip: _tr(typed ? 'biz_new_order' : 'biz_dictate'),
-          onPressed: typed ? _send : () => _voice.start(context),
-          icon: Icon(typed ? Icons.send : Icons.mic),
-        ),
+        if (typed)
+          IconButton.filled(
+            style: IconButton.styleFrom(
+                backgroundColor: p.accent,
+                foregroundColor: Colors.white,
+                minimumSize: const Size(46, 46)),
+            tooltip: _tr('biz_new_order'),
+            onPressed: _send,
+            icon: const Icon(Icons.send),
+          )
+        else
+          VoiceButton(voice: _voice, tooltip: _tr('biz_dictate')),
       ],
     );
   }

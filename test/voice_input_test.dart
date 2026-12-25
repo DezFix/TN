@@ -85,6 +85,22 @@ void main() {
     expect(find.text('Ремонт ноутбука'), findsWidgets);
   });
 
+  for (final kind in ['note', 'kanban', 'tasks', 'biz']) {
+    testWidgets('$kind: hold, speak, let go gives text, not audio', (t) async {
+      final m = await open(t, kind);
+      VoiceInput.fakeText = 'ремонт ноутбука';
+      final g = await t.startGesture(t.getCenter(find.byIcon(Icons.mic)));
+      await t.pump(const Duration(milliseconds: 600));
+      await t.pump();
+      expect(find.byType(VoiceBar), findsOneWidget);
+      await g.up();
+      await t.pumpAndSettle();
+      expect(find.byType(VoiceBar), findsNothing);
+      expect(find.text('Ремонт ноутбука'), findsWidgets);
+      expect(m.state.entries, isEmpty);
+    });
+  }
+
   testWidgets('cancel and silence leave nothing behind', (t) async {
     final m = await open(t, 'note');
     await dictate(t, 'лишнее', ok: false);

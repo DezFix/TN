@@ -163,6 +163,7 @@ const bizStrings = <String, List<String>>{
   'biz_received': ['Получено', 'Received', 'Отримано', 'Eingenommen', 'Cobrado', 'Encaissé'],
   'biz_closed_n': ['Закрыто заказов: {}', 'Orders closed: {}', 'Закрито замовлень: {}', 'Abgeschlossene Aufträge: {}', 'Pedidos cerrados: {}', 'Commandes clôturées : {}'],
   'biz_dictate': ['Продиктовать заказ', 'Dictate an order', 'Надиктувати замовлення', 'Auftrag diktieren', 'Dictar un pedido', 'Dicter une commande'],
+  'voice_dictate': ['Продиктовать', 'Dictate', 'Надиктувати', 'Diktieren', 'Dictar', 'Dicter'],
   'voice_ai_ask': ['Чтобы вводить текст голосом, нужно один раз скачать модель ИИ, около 150 МБ. Потом расшифровка работает без интернета.', 'To dictate text, the AI model has to be downloaded once, about 150 MB. After that it works offline.', 'Щоб вводити текст голосом, треба один раз завантажити модель ШІ, близько 150 МБ. Потім розпізнавання працює без інтернету.', 'Zum Diktieren muss das KI-Modell einmal geladen werden, etwa 150 MB. Danach funktioniert es offline.', 'Para dictar texto hay que descargar una vez el modelo de IA, unos 150 MB. Después funciona sin internet.', 'Pour dicter du texte, il faut télécharger une fois le modèle d’IA, environ 150 Mo. Ensuite, tout fonctionne hors ligne.'],
   'voice_ai_get': ['Скачать', 'Download', 'Завантажити', 'Herunterladen', 'Descargar', 'Télécharger'],
   'voice_ai_loading': ['Скачиваю модель ИИ…', 'Downloading the AI model…', 'Завантажую модель ШІ…', 'KI-Modell wird geladen …', 'Descargando el modelo de IA…', 'Téléchargement du modèle d’IA…'],

@@ -16,7 +16,7 @@
 
 </div>
 
-TN is a chat with yourself: topics instead of folders, messages instead of files. Write down an idea, tick off a task or record a voice note, and TN keeps it in the right chat and reminds you on time. Notes are stored on your device.
+TN is a chat with yourself: topics instead of folders, messages instead of files. Write down an idea, tick off a task or dictate a note, and TN keeps it in the right chat and reminds you on time. Notes are stored on your device.
 
 <p align="center">
   <img src="doc/screen/08_chat_list.png" width="230" alt="Chat list with filters">
