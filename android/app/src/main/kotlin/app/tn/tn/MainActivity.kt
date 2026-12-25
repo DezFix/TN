@@ -181,6 +181,22 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "tn/audio")
+            .setMethodCallHandler { call, result ->
+                val source = call.argument<String>("source")
+                val target = call.argument<String>("target")
+                if (call.method != "toWav" || source == null || target == null) {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                Thread {
+                    val error = runCatching { TnAudio.toWav(source, target) }.exceptionOrNull()
+                    runOnUiThread {
+                        if (error == null) result.success(null)
+                        else result.error("decode", error.toString(), null)
+                    }
+                }.start()
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "tn/widget")
             .setMethodCallHandler { call, result ->
                 when (call.method) {

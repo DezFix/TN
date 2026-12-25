@@ -6,6 +6,20 @@ All notable TN releases. The newest section is shown to users inside the
 app ("What's new" dialog) — keep entries user-facing and concise, and add
 the same section to the Russian copy.
 
+## [1.33.0] - 2026-12-25
+
+### New
+
+- **New speech recognition:** TinyASR, the open model from Telegram, works on your device. It is downloaded once, about 40 MB instead of 150
+- **Dictation language:** choose one of 73 languages in the settings. By default TN uses the language of the app
+- **Dictation on Windows** no longer needs any other programs
+
+### Changes
+
+- **One recording in every chat:** tap the microphone or hold it, the panel is the same everywhere. The text is saved, not the audio. Your earlier voice messages stay and can be played
+- The old AI model is deleted from your device, which frees about 150 MB
+- On Windows, earlier voice messages can be played but no longer turned into text
+
 ## [1.32.6] - 2026-12-22
 
 ### Fixes

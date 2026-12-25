@@ -2,9 +2,9 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:whisper_ggml/whisper_ggml.dart' show WhisperAudioConvert;
 
 import 'tiny_asr.dart';
 import 'voice_packs.dart';
@@ -13,6 +13,21 @@ import 'voice_packs.dart';
 /// about 35 MB, downloaded once; after that nothing goes online.
 class VoiceAi {
   static const _langKey = 'tn-voice-lang';
+  static const _audio = MethodChannel('tn/audio');
+
+  /// Voice messages of earlier versions are m4a, only Android can decode them.
+  static bool get canTranscribeOldMessages => Platform.isAndroid;
+
+  /// Up to 1.32.6 another recogniser kept its model of 148 MB here.
+  static Future<void> removeOldModel([Directory? support]) async {
+    try {
+      final dir = support ?? await getApplicationSupportDirectory();
+      for (final name in ['ggml-base.bin', 'ggml-base.bin.part']) {
+        final f = File('${dir.path}${Platform.pathSeparator}$name');
+        if (f.existsSync()) await f.delete();
+      }
+    } catch (_) {}
+  }
 
   /// Language detector and voice detector, shared by all packs.
   static const _common = {
@@ -51,9 +66,18 @@ class VoiceAi {
   static Map<String, String> _files(String pack) =>
       {..._common, '$pack.tzf': voicePacks[pack]!};
 
-  static Future<Directory> _dir() async => Directory(
-      '${(await getApplicationSupportDirectory()).path}'
-      '${Platform.pathSeparator}tinyasr');
+  @visibleForTesting
+  static Directory? directory;
+
+  @visibleForTesting
+  static String baseUrl =
+      'https://huggingface.co/TelegramMessenger/TinyASR/resolve/'
+      '$voiceModelsRevision/models';
+
+  static Future<Directory> _dir() async =>
+      directory ??
+      Directory('${(await getApplicationSupportDirectory()).path}'
+          '${Platform.pathSeparator}tinyasr');
 
   // A file gets its name only after its checksum has matched.
   static bool _complete(Directory dir, String pack) => _files(pack)
@@ -80,7 +104,11 @@ class VoiceAi {
       if (_complete(dir, pack)) return true;
       // Two chats asking at once share one download.
       return await (_downloads[pack] ??= _fetchAll(dir, pack)
-          .whenComplete(() => _downloads.remove(pack)));
+          .whenComplete(() {
+        // Braces matter: remove() returns this very future, and whenComplete
+        // would wait for it, that is for itself, forever.
+        _downloads.remove(pack);
+      }));
     } catch (e) {
       debugPrint('VoiceAi: download failed: $e');
       return false;
@@ -95,8 +123,7 @@ class VoiceAi {
       final target = File('${dir.path}${Platform.pathSeparator}$name');
       if (target.existsSync()) continue;
       await fetchFile(
-        Uri.parse('https://huggingface.co/TelegramMessenger/TinyASR/resolve/'
-            '$voiceModelsRevision/models/$name.gz'),
+        Uri.parse('$baseUrl/$name.gz'),
         target,
         sha,
         // Only the pack is big enough for its progress to be worth showing.
@@ -167,12 +194,8 @@ class VoiceAi {
         final out = File('${Directory.systemTemp.path}${Platform.pathSeparator}'
             'tn-voice-${DateTime.now().microsecondsSinceEpoch}.wav');
         converted = out;
-        if (await WhisperAudioConvert(
-                    audioInput: File(audioPath), audioOutput: out)
-                .convert() ==
-            null) {
-          return null;
-        }
+        await _audio.invokeMethod<void>(
+            'toWav', {'source': audioPath, 'target': out.path});
         wav = out.path;
       }
       return await TinyAsr.transcribe(

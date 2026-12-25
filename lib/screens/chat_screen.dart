@@ -3699,7 +3699,7 @@ class _ChatScreenState extends State<_NotesChatScreen> {
                 ],
               ),
             ),
-          ] else ...[
+          ] else if (VoiceAi.canTranscribeOldMessages) ...[
             const SizedBox(height: 8),
             InkWell(
               borderRadius: BorderRadius.circular(8),

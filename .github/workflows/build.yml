@@ -21,19 +21,13 @@ jobs:
           channel: stable
           flutter-version: 3.41.4
 
-      - name: Install NDK 29 for whisper_ggml
+      - name: Install NDK 29
         run: |
-          echo "Installing NDKs 29.0.13113456 + 29.0.14206865 for whisper_ggml..."
-          SDKMANAGER=$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager
-          if [ ! -f "$SDKMANAGER" ]; then SDKMANAGER=$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager; fi
-          if [ ! -f "$SDKMANAGER" ]; then SDKMANAGER=sdkmanager; fi
-          echo "Using sdkmanager: $SDKMANAGER"
-          yes | $SDKMANAGER --licenses || true
-          $SDKMANAGER --install "ndk;29.0.13113456" || echo "install 29.0.13113456 failed, trying fallback"
-          $SDKMANAGER --install "ndk;29.0.14206865" || echo "install 29.0.14206865 failed"
-          yes | $SDKMANAGER --licenses || true
-          ls -la $ANDROID_SDK_ROOT/ndk 2>/dev/null || ls -la $ANDROID_HOME/ndk 2>/dev/null || ls -la /usr/local/lib/android/sdk/ndk 2>/dev/null || echo "NDK dir check done"
-          echo "NDK install done"
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          [ -f "$SDKMANAGER" ] || SDKMANAGER=sdkmanager
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" --install "ndk;29.0.14206865"
 
       - name: Build TinyASR (speech recognition)
         run: |

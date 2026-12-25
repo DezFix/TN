@@ -101,6 +101,39 @@ void main() {
     expect(dir.listSync().length, 1);
   });
 
+  test('waiting for a download ends together with it', () async {
+    SharedPreferences.setMockInitialValues({});
+    final dir = await Directory.systemTemp.createTemp('tn-asr');
+    addTearDown(() => dir.delete(recursive: true));
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    server.listen((r) => r.response
+      ..statusCode = 404
+      ..close());
+    final url = VoiceAi.baseUrl;
+    VoiceAi.directory = dir;
+    VoiceAi.baseUrl = 'http://127.0.0.1:${server.port}';
+    addTearDown(() {
+      VoiceAi.directory = null;
+      VoiceAi.baseUrl = url;
+    });
+    final both = await Future.wait([
+      VoiceAi.ensureModelDownloaded('ru'),
+      VoiceAi.ensureModelDownloaded('ru'),
+    ]).timeout(const Duration(seconds: 5));
+    expect(both, [false, false]);
+  });
+
+  test('the model of the old recogniser is removed, nothing else', () async {
+    final dir = await Directory.systemTemp.createTemp('tn-asr');
+    addTearDown(() => dir.delete(recursive: true));
+    for (final n in ['ggml-base.bin', 'ggml-base.bin.part', 'notes.json']) {
+      File('${dir.path}/$n').writeAsStringSync('x');
+    }
+    await VoiceAi.removeOldModel(dir);
+    expect(dir.listSync().single.path, endsWith('notes.json'));
+  });
+
   // Needs the native library: TINYASR_LIB=... flutter test test/tiny_asr_test.dart
   final lib = Platform.environment['TINYASR_LIB'];
   test('real speech is recognised', () async {

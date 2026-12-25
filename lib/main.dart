@@ -23,6 +23,7 @@ import 'src/share_in.dart';
 import 'src/support_banner.dart';
 import 'src/sync.dart';
 import 'src/theme.dart';
+import 'src/voice_ai.dart';
 import 'src/widget_bridge.dart';
 import 'src/widgets.dart';
 import 'screens/agenda_screen.dart';
@@ -581,6 +582,7 @@ class _TNState extends State<TN> with WidgetsBindingObserver {
       ReminderEngine.instance.start(model, _navKey);
     }
     if (!_isTestEnv) {
+      unawaited(VoiceAi.removeOldModel());
       unawaited(_initSync(model));
       unawaited(BackupService.maybeAutoBackup(model.state));
       Timer.periodic(
