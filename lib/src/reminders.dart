@@ -9,10 +9,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
+import 'alarm_sync.dart';
 import 'app_log.dart';
 import 'chat_lock.dart';
 import 'i18n.dart';
 import 'models.dart';
+import 'state.dart';
 import 'widget_bridge.dart';
 
 /// Notification actions: postpone by a day vs mark done.
@@ -74,6 +76,8 @@ Future<void> notificationBackgroundHandler(NotificationResponse details) async {
 /// reminder (and no armed alarm) unless the app was opened that day.
 Future<bool> completeEntryFromJson(String id) async {
   try {
+    // The app's own save must land first or this edit would be overwritten.
+    await AppState.settled();
     final prefs = await SharedPreferences.getInstance();
     // The background engine lives on between taps and keeps its own cache:
     // without a reload an old copy was edited and written over newer notes.
@@ -199,6 +203,8 @@ Future<bool> handleSnoozeResponse(NotificationResponse details) async {
   final when = int.tryParse(payload.substring(sep + 1));
   if (when == null) return false;
   try {
+    // The app's own save must land first or this edit would be overwritten.
+    await AppState.settled();
     final prefs = await SharedPreferences.getInstance();
     // The background engine lives on between taps and keeps its own cache:
     // without a reload an old copy was edited and written over newer notes.
@@ -523,6 +529,31 @@ class RemindersService {
 
   Future<bool> schedule(Reminder r, String title, String body,
       {List<String>? snoozeLabels, List<String>? actionLabels}) async {
+    _alarms.noteScheduled(stableHash(r.id), r.when);
+    return _schedule(r, title, body, actionLabels ?? snoozeLabels);
+  }
+
+  late final AlarmSync _alarms = AlarmSync(
+    cancelAll: cancelAll,
+    cancel: _cancelById,
+    schedule: (s) => _schedule(s.reminder, s.title, s.body, s.actionLabels,
+        exact: _exact),
+  );
+
+  /// Exact-alarm permission, asked once per pass instead of once per alarm.
+  Future<bool>? _exact;
+
+  /// See [AlarmSync.apply].
+  Future<void> syncAlarms(List<AlarmSpec> Function() wanted,
+          {bool full = false}) =>
+      _alarms.apply(() {
+        _exact = exactAlarmsAllowed();
+        return wanted();
+      }, full: full);
+
+  Future<bool> _schedule(
+      Reminder r, String title, String body, List<String>? labels,
+      {Future<bool>? exact}) async {
     // Desktop: native scheduled toasts proved unreliable (AUMID/shortcut
     // registration, timezone shifts) — ReminderEngine delivers reminders
     // itself with Telegram-style overlays instead.
@@ -536,16 +567,16 @@ class RemindersService {
         DateTime.fromMillisecondsSinceEpoch(r.when, isUtc: true),
         tz.UTC,
       );
-      final exact = await exactAlarmsAllowed();
+      final isExact = await (exact ?? exactAlarmsAllowed());
       await _plugin.zonedSchedule(
         id: stableHash(r.id),
         title: title,
         body: body,
         scheduledDate: when,
         notificationDetails: NotificationDetails(
-          android: _androidDetails(title, body, actionLabels ?? snoozeLabels),
+          android: _androidDetails(title, body, labels),
         ),
-        androidScheduleMode: exact
+        androidScheduleMode: isExact
             ? AndroidScheduleMode.exactAllowWhileIdle
             : AndroidScheduleMode.inexactAllowWhileIdle,
         payload: '${r.id}|${r.when}',
@@ -558,13 +589,14 @@ class RemindersService {
     }
   }
 
-  Future<void> cancel(Reminder r) async {
-    try {
-      await _plugin.cancel(id: stableHash(r.id));
-    } catch (_) {}
+  Future<void> cancel(Reminder r) => cancelById(stableHash(r.id));
+
+  Future<void> cancelById(int id) {
+    _alarms.noteCancelled(id);
+    return _cancelById(id);
   }
 
-  Future<void> cancelById(int id) async {
+  Future<void> _cancelById(int id) async {
     try {
       await _plugin.cancel(id: id);
     } catch (_) {}

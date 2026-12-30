@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:isolate';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -206,7 +207,9 @@ class AppState {
     }
   }
 
-  String toJson() => jsonEncode({
+  String toJson() => jsonEncode(_toMap());
+
+  Map<String, dynamic> _toMap() => {
         'stateUpdatedAt': stateUpdatedAt,
         'theme': theme,
         'lang': lang,
@@ -216,7 +219,15 @@ class AppState {
     'entries': entries.map((e) => e.toJson()).toList(),
     'reminders': reminders.map((r) => r.toJson()).toList(),
     if (deleted.isNotEmpty) 'deleted': deleted,
-  });
+  };
+
+  /// From this many notes on, the JSON text is built in a background isolate:
+  /// the encoding is what froze the interface. Below it the isolate costs
+  /// more than it saves.
+  static const isolateFrom = 1000;
+
+  static Future<String> _encode(Map<String, dynamic> data) =>
+      Isolate.run(() => jsonEncode(data));
 
   static Map<String, int> _parseDeleted(Object? raw) {
     final out = <String, int>{};
@@ -253,18 +264,55 @@ class AppState {
     return state;
   }
 
-  Future<void> save() async {
+  Future<void>? _writing;
+  Future<void>? _queuedWrite;
+  static Future<void>? _lastWrite;
+
+  /// Time stamp of the last database this object wrote.
+  int savedStamp = 0;
+
+  /// Completes when every save requested so far is stored. Whoever reads or
+  /// edits the stored database directly must wait for it first.
+  static Future<void> settled() async {
+    while (_lastWrite != null) {
+      await _lastWrite;
+    }
+  }
+
+  /// Completes when the current state is stored. Calls made while a write is
+  /// running share the next one, so a burst of changes is written once.
+  Future<void> save() {
+    final running = _writing;
+    if (running == null) {
+      return _track(_writing = _write().whenComplete(() => _writing = null));
+    }
+    return _queuedWrite ??= _track(running.then((_) {
+      _queuedWrite = null;
+      return save();
+    }));
+  }
+
+  static Future<void> _track(Future<void> write) {
+    late final Future<void> tracked;
+    tracked = write.whenComplete(() {
+      if (identical(_lastWrite, tracked)) _lastWrite = null;
+    });
+    return _lastWrite = tracked;
+  }
+
+  Future<void> _write() async {
     try {
       lastSaveError = null;
       stateUpdatedAt = DateTime.now().millisecondsSinceEpoch;
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(storageKey, toJson());
+      final raw = entries.length < isolateFrom
+          ? toJson()
+          : await _encode(_toMap());
+      await prefs.setString(storageKey, raw);
       // Stamp lets the app detect changes made outside this process
       // (e.g. checking a task from the home-screen widget).
-      await prefs.setInt(
-        'tn-state-stamp',
-        DateTime.now().millisecondsSinceEpoch,
-      );
+      savedStamp = DateTime.now().millisecondsSinceEpoch;
+      await prefs.setInt('tn-state-stamp', savedStamp);
     } catch (e, st) {
       // Never swallow: a failed save used to silently lose user data.
       lastSaveError = e;

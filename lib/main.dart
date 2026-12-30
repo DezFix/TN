@@ -350,7 +350,7 @@ class _TNState extends State<TN> with WidgetsBindingObserver {
         }
         // Always rebuild alarms: widget/agenda toggles while backgrounded
         // leave stale armed alarms for now-done tasks (reschedule skips done).
-        await m.rescheduleAlarms();
+        await m.rescheduleAlarms(full: true);
       });
     }
   }
@@ -566,11 +566,13 @@ class _TNState extends State<TN> with WidgetsBindingObserver {
     RemindersService.onNotificationAction = (_, __) async {
       try {
         await model.syncIfExternal();
-        await model.rescheduleAlarms();
+        await model.rescheduleAlarms(full: true);
       } catch (_) {}
     };
     await RemindersService.instance.requestNotificationsPermission();
     await _purgeExpiredTrash(model);
+    // The chat list must not wait for the alarms.
+    unawaited(model.rescheduleAlarms(full: true).catchError((_) {}));
     unawaited(MediaStore().purgeTrash());
     unawaited(ensureFirstLaunch());
     try {
@@ -628,7 +630,6 @@ class _TNState extends State<TN> with WidgetsBindingObserver {
       model.state.markDeleted([...deletingIds, ...expired.map((c) => c.id)]);
       model.state.chats.removeWhere((c) => expired.any((e) => e.id == c.id));
       await model.save();
-      await model.rescheduleAlarms();
     } catch (_) {}
   }
 

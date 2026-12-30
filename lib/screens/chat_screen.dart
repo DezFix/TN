@@ -129,7 +129,9 @@ class _ChatScreenState extends State<_NotesChatScreen> {
   // Kanban: currently selected column tab (boardId). Null = first column.
   String? _boardTab;
   bool _deepLinkBoardPrepared = false;
-  Duration _playPos = Duration.zero;
+  /// A notifier, not state: it ticks several times a second and only the
+  /// playing bubble listens.
+  final _playPos = ValueNotifier<Duration>(Duration.zero);
   Duration? _playDur;
 
   // ── Мини-ИИ голос→текст (локально) ──
@@ -243,13 +245,13 @@ class _ChatScreenState extends State<_NotesChatScreen> {
     _audioPlayer.onPlayerStateChanged.listen((s) {
       if (s == PlayerState.completed && _playingId != null) {
         _playingId = null;
-        _playPos = Duration.zero;
+        _playPos.value = Duration.zero;
         _playDur = null;
         if (mounted) setState(() {});
       }
     });
     _audioPlayer.onPositionChanged.listen((pos) {
-      if (mounted && _playingId != null) setState(() => _playPos = pos);
+      if (mounted && _playingId != null) _playPos.value = pos;
     });
     _audioPlayer.onDurationChanged.listen((d) {
       if (d > Duration.zero) _playDur = d;
@@ -290,6 +292,7 @@ class _ChatScreenState extends State<_NotesChatScreen> {
     _searchCtrl.dispose();
     _listCtrl.dispose();
     _audioPlayer.dispose();
+    _playPos.dispose();
     _voice.dispose();
     for (final r in _recognizers.values) {
       r.dispose();
@@ -907,14 +910,14 @@ class _ChatScreenState extends State<_NotesChatScreen> {
       await _audioPlayer.stop();
       setState(() {
         _playingId = null;
-        _playPos = Duration.zero;
+        _playPos.value = Duration.zero;
         _playDur = null;
       });
       return;
     }
     setState(() {
       _playingId = entry.id;
-      _playPos = Duration.zero;
+      _playPos.value = Duration.zero;
       _playDur = null;
     });
     await _audioPlayer.play(DeviceFileSource(path));
@@ -2867,37 +2870,41 @@ class _ChatScreenState extends State<_NotesChatScreen> {
 
     // Messenger mode, like Telegram: newest at bottom, view pinned to the bottom.
     // NOTE: sortedEntriesFor returns newest-first already.
-    DateTime dayStartOf(int ts) {
-      final d = DateTime.fromMillisecondsSinceEpoch(ts);
-      return DateTime(d.year, d.month, d.day);
-    }
-
-    final children = <Widget>[];
+    // Rows are only described here (an Entry, or a DateTime for a day pill);
+    // their widgets are made in itemBuilder, for the visible ones alone.
+    final rows = <Object>[];
     _childIndices.clear();
-    String? currentDay;
-    DateTime? currentDayStart;
+    DateTime? day;
+    var dayFrom = 0;
+    var dayTo = 0;
     for (final e in entries) {
-      final day = fmtDay(e.ts, tr);
-      if (currentDay != null && day != currentDay) {
-        children.add(pill(currentDay, currentDayStart!));
+      if (day == null || e.ts < dayFrom || e.ts >= dayTo) {
+        if (day != null) rows.add(day);
+        final d = DateTime.fromMillisecondsSinceEpoch(e.ts);
+        day = DateTime(d.year, d.month, d.day);
+        dayFrom = day.millisecondsSinceEpoch;
+        dayTo = DateTime(d.year, d.month, d.day + 1).millisecondsSinceEpoch;
       }
-      currentDay = day;
-      currentDayStart = dayStartOf(e.ts);
-      children.add(makeRow(e));
-      _childIndices[e.id] = children.length - 1;
+      _childIndices[e.id] = rows.length;
+      rows.add(e);
     }
-    if (currentDay != null) children.add(pill(currentDay, currentDayStart!));
+    if (day != null) rows.add(day);
 
-    // builder + reverse: index 0 renders at the BOTTOM, and children[0] is
-    // the NEWEST row (entries iterate newest-first) — plain children[i] puts
+    // builder + reverse: index 0 renders at the BOTTOM, and rows[0] is
+    // the NEWEST row (entries iterate newest-first) — plain rows[i] puts
     // old messages on top and fresh ones arriving from the bottom edge.
     // Lazy building keeps long chats from materializing every row at once.
     return ListView.builder(
       controller: _listCtrl,
       reverse: true,
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-      itemCount: children.length,
-      itemBuilder: (ctx, i) => children[i],
+      itemCount: rows.length,
+      itemBuilder: (ctx, i) {
+        final row = rows[i];
+        if (row is Entry) return makeRow(row);
+        final start = row as DateTime;
+        return pill(fmtDay(start.millisecondsSinceEpoch, tr), start);
+      },
     );
   }
 
@@ -3420,18 +3427,26 @@ class _ChatScreenState extends State<_NotesChatScreen> {
     );
   }
 
-  Widget _buildAudioBubble(AppModel model, Entry entry) {
+  Widget _buildAudioBubble(AppModel model, Entry entry) =>
+      _playingId == entry.id
+          ? ValueListenableBuilder<Duration>(
+              valueListenable: _playPos,
+              builder: (_, pos, _) => _audioBubble(model, entry, pos),
+            )
+          : _audioBubble(model, entry, Duration.zero);
+
+  Widget _audioBubble(AppModel model, Entry entry, Duration playPos) {
     final playing = _playingId == entry.id;
     final dur = entry.duration ?? 0;
     final totalMs = _playDur?.inMilliseconds ?? (dur > 0 ? dur * 1000 : 0);
     // Только у играющего сообщения двигаются полосочки — иначе 0
     final progress = playing && totalMs > 0
-        ? (_playPos.inMilliseconds / totalMs).clamp(0.0, 1.0)
+        ? (playPos.inMilliseconds / totalMs).clamp(0.0, 1.0)
         : 0.0;
     // When not playing we still show 0 progress but allow scrubbing to seek & start.
     String two(int v) => v.toString().padLeft(2, '0');
     final posLabel = playing
-        ? '${_playPos.inMinutes}:${two(_playPos.inSeconds % 60)}'
+        ? '${playPos.inMinutes}:${two(playPos.inSeconds % 60)}'
         : '${dur ~/ 60}:${two(dur % 60)}';
     void seekFromDx(double dx, double width) {
       if (totalMs <= 0 || width <= 0) return;
@@ -3442,7 +3457,7 @@ class _ChatScreenState extends State<_NotesChatScreen> {
         // Start playback from scrub position if not playing.
         _playAudioFrom(entry, target);
       } else {
-        setState(() => _playPos = target);
+        _playPos.value = target;
       }
     }
 
@@ -3746,7 +3761,7 @@ class _ChatScreenState extends State<_NotesChatScreen> {
     if (!mounted) return;
     setState(() {
       _playingId = entry.id;
-      _playPos = pos;
+      _playPos.value = pos;
     });
     await _audioPlayer.play(DeviceFileSource(path));
     await _audioPlayer.seek(pos);

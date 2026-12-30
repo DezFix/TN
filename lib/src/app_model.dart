@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'alarm_sync.dart';
 import 'widget_bridge.dart';
 
 import 'chat_lock.dart';
@@ -59,19 +60,21 @@ class AppModel extends ChangeNotifier {
     if (rolled > 0) {
       await save();
     }
-    await rescheduleAlarms();
     notifyListeners();
   }
 
-  /// Rebuilds every pending alarm from the state — the source of truth.
-  /// Heals lost reminders after plugin hiccups, permission grants, app
-  /// updates or anything else that could have silently dropped them.
+  /// Brings the pending alarms in line with the state — the source of truth.
+  /// Only the changed ones are touched; [full] rebuilds all of them, which
+  /// heals reminders lost to plugin hiccups, permission grants, app updates
+  /// or changed by the widget and notification buttons.
   /// Trashed chats are skipped: their reminders were cancelled on delete,
   /// and entry deadlines must not keep firing either.
-  Future<void> rescheduleAlarms() async {
-    try {
-      await RemindersService.instance.cancelAll();
-    } catch (_) {}
+  Future<void> rescheduleAlarms({bool full = false}) =>
+      RemindersService.instance.syncAlarms(_wantedAlarms, full: full);
+
+  List<AlarmSpec> _wantedAlarms() {
+    final out = <AlarmSpec>[];
+    final labels = [tr('notif_postpone'), tr('notif_done')];
     final now = DateTime.now().millisecondsSinceEpoch;
     final byId = {for (final e in state.entries) e.id: e};
     for (final r in state.reminders) {
@@ -85,14 +88,14 @@ class AppModel extends ChangeNotifier {
       // and never ring once the task is done.
       final owner = byId[r.id];
       if (owner != null && owner.isDone) continue;
-      await RemindersService.instance.schedule(
+      out.add(AlarmSpec(
         r,
         tr('remind_title', [chat.name]),
         owner != null && !ChatLock.isLocked(chat.id, chat.folderId)
             ? entryNotifBody(owner, tr)
             : tr('remind_body'),
-        actionLabels: [tr('notif_postpone'), tr('notif_done')],
-      );
+        labels,
+      ));
     }
     for (final e in state.entries) {
       if (e.dueAt == null || e.dueAt! <= now) continue;
@@ -102,13 +105,14 @@ class AppModel extends ChangeNotifier {
       if (chat == null || chat.isTrashed || !chat.notificationsEnabled) {
         continue;
       }
-      await RemindersService.instance.schedule(
+      out.add(AlarmSpec(
         Reminder(id: e.id, chatId: e.chatId, when: e.dueAt!),
         tr('remind_title', [chat.name]),
         notifBodyFor(e, chat),
-        actionLabels: [tr('notif_postpone'), tr('notif_done')],
-      );
+        labels,
+      ));
     }
+    return out;
   }
 
   /// Notification text of [e]; locked chats never show their content there.
@@ -210,11 +214,13 @@ class AppModel extends ChangeNotifier {
   /// app was in background. Returns true when something was reloaded.
   Future<bool> syncIfExternal() async {
     try {
+      // Reading before our own save lands would drop the newest changes.
+      await AppState.settled();
       final prefs = await SharedPreferences.getInstance();
       // The plugin caches values in memory; native widget writes bypass it.
       await prefs.reload();
       final ext = prefs.getInt('tn-state-stamp') ?? 0;
-      if (ext <= _stamp) return false;
+      if (ext <= _stamp || ext == state.savedStamp) return false;
       final raw = prefs.getString(storageKey);
       if (raw == null || raw.isEmpty) return false;
       state.loadFromJson(raw);
