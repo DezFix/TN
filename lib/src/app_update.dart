@@ -16,7 +16,7 @@ import 'theme.dart';
 import 'updater.dart';
 
 /// Installed version, kept in sync with pubspec.yaml.
-const appBuildVersion = '1.33.0';
+const appBuildVersion = '1.33.1';
 
 const _kofiUrl = 'https://ko-fi.com/dezfix';
 const _repoReleases =

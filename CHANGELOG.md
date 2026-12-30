@@ -6,6 +6,15 @@ All notable TN releases. The newest section is shown to users inside the
 app ("What's new" dialog) — keep entries user-facing and concise, and add
 the same section to the Russian copy.
 
+## [1.33.1] - 2026-12-30
+
+### Changes
+
+- **Faster long chats:** chats with thousands of messages open and respond noticeably faster
+- **Smoother saving:** with a large number of notes, saving holds up the interface less
+- **Start-up:** the chat list no longer waits until all reminders are set again
+- **Voice messages:** playing one no longer redraws the whole chat
+
 ## [1.33.0] - 2026-12-25
 
 ### New
